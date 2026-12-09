@@ -3,7 +3,6 @@ import React,{useEffect,useMemo,useState,useRef} from 'react';
 import{createRoot}from'react-dom/client';
 import{createClient}from'@supabase/supabase-js';
 import{Camera,LayoutDashboard,ClipboardList,History,Users,LogOut,Plus,Minus,Download,RefreshCw,Search,MapPin,CalendarDays,Clock3}from'lucide-react';
-import*as XLSX from'xlsx';
 import './style.css';
 const url=import.meta.env.VITE_SUPABASE_URL,key=import.meta.env.VITE_SUPABASE_ANON_KEY;
 const db=url&&key?createClient(url,key):null;
@@ -101,6 +100,7 @@ const[rows,setRows]=useState([]),[changes,setChanges]=useState([]),[staff,setSta
 const[startDate,setStartDate]=useState(dateKST()),[endDate,setEndDate]=useState(dateKST()),[preset,setPreset]=useState('today'),[person,setPerson]=useState('all'),[shift,setShift]=useState('전체'),[addressSearch,setAddressSearch]=useState('');
 const[addressMethod,setAddressMethod]=useState('search'),[form,setForm]=useState(empty()),[editing,setEditing]=useState(null),[reason,setReason]=useState('주소지 수정'),[note,setNote]=useState('');
 const[knownAddresses,setKnownAddresses]=useState([]),[addressLookupState,setAddressLookupState]=useState('idle'),[chosenExistingAddress,setChosenExistingAddress]=useState(''),[photoMatches,setPhotoMatches]=useState([]),[photoBusy,setPhotoBusy]=useState(false);
+const addressCacheRef=useRef({userId:null,loadedAt:0});
 const[selectedIds,setSelectedIds]=useState([]),[copyNotice,setCopyNotice]=useState(''),[existingBalanceInput,setExistingBalanceInput]=useState('');
 const[ownerEditing,setOwnerEditing]=useState(null),[ownerEditForm,setOwnerEditForm]=useState({address:'',duvet:0,small:0,large:0}),[ownerEditNote,setOwnerEditNote]=useState(''),[ownerEditError,setOwnerEditError]=useState(''),[ownerEditSaving,setOwnerEditSaving]=useState(false);
 const[pendingEntry,setPendingEntry]=useState(null),[confirmError,setConfirmError]=useState('');
@@ -111,7 +111,7 @@ const[recoveryRoute,setRecoveryRoute]=useState(()=>window.location.pathname==='/
 const[recoveryPass,setRecoveryPass]=useState(''),[recoveryConfirm,setRecoveryConfirm]=useState(''),[recoveryError,setRecoveryError]=useState('');
 const recoveryUrlError=new URLSearchParams(window.location.hash.replace(/^#/, '')).get('error_description')||new URLSearchParams(window.location.search).get('error_description');
 // HR data stays separate from existing laundry quantity records.
-const[workplace,setWorkplace]=useState(INITIAL_WORKPLACE),[attendance,setAttendance]=useState([]),[leaves,setLeaves]=useState([]),[hrError,setHrError]=useState('');
+const[workplace,setWorkplace]=useState(INITIAL_WORKPLACE),[attendance,setAttendance]=useState([]),[leaves,setLeaves]=useState([]),[hrError,setHrError]=useState(''),[hrReady,setHrReady]=useState(false);
 // 한국 날짜가 자정에 바뀌면 열린 전날 출근을 현재 출근 상태로 보지 않습니다.
 const[todayKst,setTodayKst]=useState(dateKST());
 const[hrBusy,setHrBusy]=useState(false),[geoStatus,setGeoStatus]=useState(''),[lastDistance,setLastDistance]=useState(null);
@@ -142,6 +142,10 @@ useEffect(()=>{if(profile?.role==='owner'&&tab==='entry')setTab('dashboard')},[p
 const attendanceWorkDay=a=>a.work_date||workDateKST({created_at:a.check_in_at});
 const currentAttendance=attendance.find(a=>a.employee_id===session?.user?.id&&!a.check_out_at&&attendanceWorkDay(a)===todayKst);
 const attendanceToday=attendance.filter(a=>attendanceWorkDay(a)===todayKst);
+// 수량 신규 등록의 자격은 '오늘 정상 출근한 기록이 있는지'입니다.
+// 배송 기사 등 근무지 이탈 자동 퇴근 이후에도 같은 날 수량 등록은 가능하도록 퇴근 여부를 따지지 않습니다.
+const hasCheckedInToday=!owner&&attendanceToday.some(a=>a.employee_id===session?.user?.id);
+const needsCheckIn=!owner&&!editing&&!hasCheckedInToday;
 const missedAttendance=attendance.filter(a=>a.employee_id===session?.user?.id&&!a.check_out_at&&attendanceWorkDay(a)<todayKst);
 const attendanceStateLabel=a=>a.check_out_method==='geofence'?'지역 이탈 자동':a.check_out_method==='manual'?'수동':a.check_out_at?'기타':attendanceWorkDay(a)<todayKst?'미퇴근':'근무 중';
 // 모바일 브라우저가 백그라운드에서 멈췄다가 재개되어도 날짜를 재확인합니다.
@@ -160,18 +164,18 @@ async function loadHr(){
  try{
   const [office,turns,requests]=await Promise.all([
    db.from('workplace_settings').select('*').eq('id',1).maybeSingle(),
-   db.from('attendance_records').select('*').order('check_in_at',{ascending:false}).limit(1000),
-   db.from('leave_requests').select('*').order('created_at',{ascending:false}).limit(1000)
+   (owner?db.from('attendance_records').select('*'):db.from('attendance_records').select('*').eq('employee_id',session.user.id)).order('check_in_at',{ascending:false}).limit(owner?1000:100),
+   (owner?db.from('leave_requests').select('*'):db.from('leave_requests').select('*').eq('employee_id',session.user.id)).order('created_at',{ascending:false}).limit(owner?1000:100)
   ]);
   const err=office.error||turns.error||requests.error;
-  if(err){setHrError('근태·휴가 설정을 불러오지 못했습니다. HR_ATTENDANCE_LEAVE_SETUP.sql을 Supabase SQL Editor에서 한 번 실행해 주세요. ('+err.message+')');return}
+  if(err){setHrError('근태·휴가 설정을 불러오지 못했습니다. HR_ATTENDANCE_LEAVE_SETUP.sql을 Supabase SQL Editor에서 한 번 실행해 주세요. ('+err.message+')');setAttendance([]);return}
   if(office.data){setWorkplace(office.data);setRadiusInput(String(office.data.radius_m));}
   setAttendance(turns.data||[]);setLeaves(requests.data||[]);setHrError('');
  }catch(e){setHrError(e.message||'근태 정보를 불러오지 못했습니다.');}
- finally{hrReadingRef.current=false}
+ finally{hrReadingRef.current=false;setHrReady(true)}
 }
-useEffect(()=>{if(profile?.approved)loadHr()},[profile?.id,profile?.approved,todayKst]);
-useEffect(()=>{if(profile?.approved&&tab==='dashboard')loadHr()},[tab,startDate,endDate]);
+// 근태 조회는 화면 이동·날짜 변경마다 중복 실행하지 않습니다. 신규 출퇴근/휴가 처리 후에는 별도로 새로고침합니다.
+useEffect(()=>{if(profile?.approved&&['entry','clock','leave','dashboard'].includes(tab))loadHr()},[profile?.id,profile?.approved,todayKst,tab]);
 function readLocation(){return new Promise((resolve,reject)=>{
  if(!navigator.geolocation){reject(new Error('이 기기에서는 위치 서비스를 지원하지 않습니다.'));return}
  navigator.geolocation.getCurrentPosition(p=>resolve(p.coords),e=>reject(new Error(e.code===1?'위치 사용 권한이 거부되었습니다. 브라우저에서 위치를 허용해 주세요.':e.code===2?'GPS 위치를 확인하지 못했습니다. 실외에서 재시도해 주세요.':'위치 확인 시간이 초과되었습니다. 다시 시도해 주세요.')),{enableHighAccuracy:true,timeout:18000,maximumAge:0});
@@ -256,12 +260,15 @@ useEffect(()=>{if(tab!=='entry')setPendingEntry(null)},[tab]);
 // 기존 업무자료 전체에서 '주소 텍스트만' 조회합니다. 직원은 다른 사람의 수량/이력은 볼 수 없습니다.
 useEffect(()=>{
  if(!db||!profile?.approved||tab!=='entry')return;
+ const cache=addressCacheRef.current;
+ if(cache.userId===profile.id&&Date.now()-cache.loadedAt<5*60*1000)return;
  let stopped=false;
  setAddressLookupState('loading');
  db.rpc('list_existing_addresses',{p_limit:10000}).then(({data,error})=>{
   if(stopped)return;
   if(error){setAddressLookupState('error');return}
   setKnownAddresses(uniqueAddresses((data||[]).map(x=>x.address)));
+  addressCacheRef.current={userId:profile.id,loadedAt:Date.now()};
   setAddressLookupState('ready');
  });
  return()=>{stopped=true};
@@ -294,25 +301,44 @@ function editAddress(value){
 async function load(){if(!profile?.approved)return;setBusy(true);
 if(!startDate||!endDate||startDate>endDate){setNotice('조회 시작일은 종료일보다 늦을 수 없습니다.');setBusy(false);return}
 const from=startDate+'T00:00:00+09:00',to=new Date(new Date(endDate+'T00:00:00+09:00').getTime()+86400000).toISOString();
-const[a,b,c,d]=await Promise.all([
+const[a,c,d]=await Promise.all([
  fetchEntries(from,to),
- db.from('changes').select('*').order('created_at',{ascending:false}).limit(1000),
  owner?db.from('profiles').select('*').order('name'):Promise.resolve({data:[]}),
- owner?db.rpc('owner_list_staff_emails'):Promise.resolve({data:[]})
+ owner&&tab==='staff'?db.rpc('owner_list_staff_emails'):Promise.resolve({data:null})
 ]);
 if(a.error)setNotice(a.error.message);else setRows(a.data||[]);
-if(b.error)setNotice(b.error.message);else setChanges(b.data||[]);
 if(c.error)setNotice(c.error.message);else setStaff(c.data||[]);
-if(d.error){
- setStaffEmails({});
- setStaffEmailError('이메일 목록을 불러오지 못했습니다. STAFF_EMAIL_SETUP.sql을 Supabase SQL Editor에서 한 번 실행해 주세요.');
-}else{
- setStaffEmails(Object.fromEntries((d.data||[]).map(u=>[u.profile_id,u.email])));
- setStaffEmailError('');
+if(owner&&tab==='staff'){
+ if(d.error){
+  setStaffEmailError('이메일 목록을 불러오지 못했습니다. STAFF_EMAIL_SETUP.sql을 Supabase SQL Editor에서 한 번 실행해 주세요.');
+ }else{
+  setStaffEmails(Object.fromEntries((d.data||[]).map(u=>[u.profile_id,u.email])));
+  setStaffEmailError('');
+ }
 }
 setBusy(false)}
 useEffect(()=>{setSelectedIds([]);setExistingBalanceInput('');setCopyNotice('');setOwnerEditing(null);if(profile?.approved)load()},[profile,startDate,endDate]);
 useEffect(()=>{setOwnerEditing(null)},[person,shift,addressSearch]);
+useEffect(()=>{
+ if(!profile?.approved||!owner||tab!=='staff')return;
+ let active=true;
+ db.rpc('owner_list_staff_emails').then(({data,error})=>{
+  if(!active)return;
+  if(error)setStaffEmailError('직원 이메일을 불러오지 못했습니다: '+error.message);
+  else{setStaffEmails(Object.fromEntries((data||[]).map(u=>[u.profile_id,u.email])));setStaffEmailError('')}
+ });
+ return()=>{active=false};
+},[profile?.id,profile?.approved,owner,tab]);
+useEffect(()=>{
+ // 수량 등록과 대시보드에서는 대량 수정이력 데이터를 요청하지 않습니다.
+ if(!profile?.approved||tab!=='history')return;
+ let active=true;
+ db.from('changes').select('*').order('created_at',{ascending:false}).limit(1000).then(({data,error})=>{
+  if(!active)return;
+  if(error)setNotice(error.message);else setChanges(data||[]);
+ });
+ return()=>{active=false};
+},[profile?.id,profile?.approved,tab]);
 function choosePreset(type){
  const today=dateKST();setPreset(type);setEndDate(today);
  setStartDate(type==='today'?today:type==='twoWeeks'?shiftKST(today,-13):monthAgoKST(today));
@@ -328,11 +354,11 @@ async function fetchEntries(from,to){
  }
  return {data:all,error:null};
 }
-const names=Object.fromEntries(staff.map(x=>[x.id,x.name]));if(profile)names[profile.id]=profile.name;
-const filtered=rows.filter(r=>(person==='all'||r.employee_id===person)&&(shift==='전체'||period(r)===shift)&&(tab!=='entries'||r.address.toLocaleLowerCase().includes(addressSearch.trim().toLocaleLowerCase())));
+const names=useMemo(()=>{const map=Object.fromEntries(staff.map(x=>[x.id,x.name]));if(profile)map[profile.id]=profile.name;return map},[staff,profile?.id,profile?.name]);
+const filtered=useMemo(()=>rows.filter(r=>(person==='all'||r.employee_id===person)&&(shift==='전체'||period(r)===shift)&&(tab!=='entries'||r.address.toLocaleLowerCase().includes(addressSearch.trim().toLocaleLowerCase()))),[rows,person,shift,tab,addressSearch]);
 const visibleIds=new Set(filtered.map(r=>String(r.id)));
-const selectedRows=filtered.filter(r=>selectedIds.includes(String(r.id)));
-const selectedTotal=sum(selectedRows),selectedCoverPrice=coverPrice(selectedTotal.duvet),selectedSmallPrice=selectedTotal.small*700,selectedLargePrice=selectedTotal.large*900,selectedAmount=selectedCoverPrice+selectedSmallPrice+selectedLargePrice;
+const selectedRows=useMemo(()=>{const chosen=new Set(selectedIds);return filtered.filter(r=>chosen.has(String(r.id)))},[filtered,selectedIds]);
+const selectedTotal=sum(selectedRows),selectedCoverPrice=coverPrice(selectedTotal.duvet),selectedSmallPrice=selectedTotal.small*700,selectedLargePrice=selectedTotal.large*900,selectedTowelOnlyFee=selectedRows.length>0&&selectedTotal.duvet===0&&(selectedTotal.small>0||selectedTotal.large>0)?4000:0,selectedAmount=selectedCoverPrice+selectedSmallPrice+selectedLargePrice+selectedTowelOnlyFee;
 // '-' is a temporary editing state, not a complete amount.
 const hasExistingBalance=existingBalanceInput!==''&&existingBalanceInput!=='-';
 const existingBalance=hasExistingBalance?Number(existingBalanceInput):0;
@@ -341,7 +367,7 @@ const remainingBalance=existingBalance-selectedAmount;
 const selectedQuantityText=[selectedTotal.duvet>0?`이불 ${selectedTotal.duvet/2}세트`:null,selectedTotal.small>0?`수건 소 ${selectedTotal.small}`:null,selectedTotal.large>0?`${selectedTotal.small>0?"대":"수건 대"} ${selectedTotal.large}`:null].filter(Boolean).join(', ');
 const showDepositNotice=selectedRows.length>0&&hasExistingBalance&&remainingBalance<20000;
 const selectedCopyText=selectedRows.length&&hasExistingBalance?[selectedQuantityText,`잔액 ${won(remainingBalance)}`].filter(Boolean).join(', ')+(showDepositNotice?'\n입금 확인 부탁드려요':''):'';
-const selectedSummary=`무무베딩 작업내역 정산\n선택 작업 ${selectedRows.length}건\n이불커버 ${selectedTotal.duvet}개 (${selectedTotal.duvet/2}세트): ${won(selectedCoverPrice)}\n수건 소 ${selectedTotal.small}개 × 700원: ${won(selectedSmallPrice)}\n수건 대 ${selectedTotal.large}개 × 900원: ${won(selectedLargePrice)}\n총 금액: ${won(selectedAmount)}`;
+const selectedSummary=`무무베딩 작업내역 정산\n선택 작업 ${selectedRows.length}건\n이불커버 ${selectedTotal.duvet}개 (${selectedTotal.duvet/2}세트): ${won(selectedCoverPrice)}\n수건 소 ${selectedTotal.small}개 × 700원: ${won(selectedSmallPrice)}\n수건 대 ${selectedTotal.large}개 × 900원: ${won(selectedLargePrice)}${selectedTowelOnlyFee?`\n수건만 있는 경우 추가요금: ${won(selectedTowelOnlyFee)}`:''}\n총 금액: ${won(selectedAmount)}`;
 function toggleSelected(id){setSelectedIds(prev=>prev.includes(String(id))?prev.filter(x=>x!==String(id)):[...prev,String(id)]);setCopyNotice('')}
 function toggleAll(list){const ids=list.map(r=>String(r.id));setSelectedIds(prev=>ids.every(id=>prev.includes(id))?prev.filter(id=>!ids.includes(id)):[...new Set([...prev,...ids])]);setCopyNotice('')}
 function openOwnerEdit(row){
@@ -397,14 +423,14 @@ async function submitOwnerEdit(event){
 }
 async function copySummary(text){try{await navigator.clipboard.writeText(text);setCopyNotice('복사했습니다.')}catch{setCopyNotice('복사가 차단되었습니다. 아래 정산 내용을 직접 선택해 복사해 주세요.')}}
 const total=sum(filtered);
-const staffSummary=Object.values(filtered.reduce((acc,r)=>{
+const staffSummary=useMemo(()=>Object.values(filtered.reduce((acc,r)=>{
  const id=r.employee_id;
  if(!acc[id])acc[id]={id,name:names[id]||'이름 미확인',duvet:0,days:new Set(),count:0};
  acc[id].duvet+=Number(r.duvet)||0;
  acc[id].days.add(workDateKST(r));
  acc[id].count++;
  return acc;
-},{})).sort((a,b)=>b.duvet-a.duvet||a.name.localeCompare(b.name,'ko'));
+},{})).sort((a,b)=>b.duvet-a.duvet||a.name.localeCompare(b.name,'ko')),[filtered,names]);
 async function login(e){e.preventDefault();setNotice('');if(authMode==='signup'&&(pass.length<8||pass!==confirmPass)){setNotice(pass.length<8?'비밀번호는 8자 이상 입력해 주세요.':'비밀번호 확인이 일치하지 않습니다.');return}setBusy(true);const{error}=authMode==='signup'?await db.auth.signUp({email,password:pass,options:{data:{name}}}):await db.auth.signInWithPassword({email,password:pass});setBusy(false);setNotice(error?error.message:authMode==='signup'?'가입 신청이 접수되었습니다. 이메일 인증 후 사업주 승인을 기다려 주세요.':'')}
 async function requestPasswordReset(event){
  event.preventDefault();
@@ -471,6 +497,7 @@ async function photo(file){
 async function save(e){
  e.preventDefault();
  if(busy||pendingEntry)return;
+ if(!editing&&!hasCheckedInToday){setNotice('오늘 출근 기록이 없습니다. 출근 메뉴에서 출근 등록한 후 수량을 저장해 주세요.');await loadHr();return}
  const address=String(form.address||'').trim();
  if(normalizedAddress(address).length<2){setNotice('주소지는 공백과 특수기호를 제외하고 2글자 이상 입력해 주세요.');return}
  const clean={address};
@@ -502,6 +529,12 @@ async function confirmNewEntry(){
  const clean={...pendingEntry};
  setBusy(true);setConfirmError('');
  try{
+  // 최종 등록 시점에 서버 데이터를 다시 확인합니다. 새로고침하지 않아도 자정/로그인 상태를 반영합니다.
+  const today=dateKST();
+  const {data:checkInRows,error:checkInError}=await db.from('attendance_records')
+   .select('id').eq('employee_id',session.user.id).eq('work_date',today).limit(1);
+  if(checkInError)throw new Error('출근 기록을 확인하지 못했습니다. 출근 메뉴의 기록을 확인해 주세요. ('+checkInError.message+')');
+  if(!checkInRows?.length){await loadHr();throw new Error('오늘 출근 기록이 없어 등록할 수 없습니다. 출근 등록 후 다시 시도해 주세요.');}
   const {error}=await db.from('entries').insert({...clean,employee_id:session.user.id});
   if(error)throw error;
   setPendingEntry(null);
@@ -514,10 +547,13 @@ async function confirmNewEntry(){
 }
 function startEdit(r){setAddressMethod('search');setChosenExistingAddress(r.address);setPhotoMatches([]);setEditing(r);setForm({address:r.address,duvet:r.duvet,small:r.small,large:r.large});setReason('주소지 수정');setNote('');setTab('entry');window.scrollTo({top:0,behavior:'smooth'})}
 async function approve(p){const{error}=await db.from('profiles').update({approved:!p.approved}).eq('id',p.id);if(error)setNotice(error.message);else load()}
-function exportXlsx(){const records=filtered.map(r=>({등록시간:time(r),시간대:period(r),직원:names[r.employee_id]||r.employee_id,주소:r.address,이불커버:r.duvet,'수건 소':r.small,'수건 대':r.large}));const sheet=XLSX.utils.json_to_sheet(records),book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'작업내역');XLSX.writeFile(book,`무무베딩_${startDate}_${endDate}.xlsx`)}
+async function exportXlsx(){try{const XLSX=await import('xlsx');const records=filtered.map(r=>({등록시간:time(r),시간대:period(r),직원:names[r.employee_id]||r.employee_id,주소:r.address,이불커버:r.duvet,'수건 소':r.small,'수건 대':r.large}));const sheet=XLSX.utils.json_to_sheet(records),book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'작업내역');XLSX.writeFile(book,`무무베딩_${startDate}_${endDate}.xlsx`)}catch(error){setNotice('엑셀 다운로드를 시작하지 못했습니다. 다시 시도해 주세요. ('+(error.message||'알 수 없는 오류')+')')}}
 const entryTable=(list,allowEdit=false,selectable=false)=><div className="scroll"><table><thead><tr>{allowEdit&&!selectable&&<th>수정</th>}{selectable&&<th><input type="checkbox" aria-label="현재 검색 결과 전체 선택" checked={list.length>0&&list.every(r=>selectedIds.includes(String(r.id)))} onChange={()=>toggleAll(list)}/></th>}<th>등록시간</th><th>주소지</th><th>이불커버</th><th>수건 소</th><th>수건 대</th>{allowEdit&&selectable&&<th>수정</th>}<th>직원</th></tr></thead><tbody>{list.map(r=><tr key={r.id} className={selectable&&selectedIds.includes(String(r.id))?'selected-entry':''}>{allowEdit&&!selectable&&<td><button type="button" onClick={()=>startEdit(r)}>수정</button></td>}{selectable&&<td><input type="checkbox" aria-label={`${r.address} 작업 선택`} checked={selectedIds.includes(String(r.id))} onChange={()=>toggleSelected(r.id)}/></td>}<td>{time(r)}</td><td>{r.address}</td><td>{r.duvet}</td><td>{r.small}</td><td>{r.large}</td>{allowEdit&&selectable&&<td><button type="button" disabled={ownerEditSaving} onClick={()=>openOwnerEdit(r)}>수정</button></td>}<td>{names[r.employee_id]||'직원'}</td></tr>)}</tbody></table>{!list.length&&<p className="muted">등록된 내역이 없습니다.</p>}</div>;
+// Avoid rebuilding hundreds of table rows when only the existing balance input changes.
+const ownerListTable=useMemo(()=>entryTable(filtered,true,true),[filtered,selectedIds,ownerEditSaving,owner]);
+const employeeListTable=useMemo(()=>entryTable(filtered,true,false),[filtered]);
 const ownerEditPanel=owner&&ownerEditing&&<section className="panel owner-edit-panel" id="owner-entry-editor"><div className="owner-edit-heading"><div><h2>선택한 작업내역 수정</h2><p className="muted">한 건씩 주소지와 이불커버·수건 수량을 수정할 수 있습니다. 등록 직원과 시간은 유지됩니다.</p></div><button type="button" onClick={()=>{setOwnerEditing(null);setOwnerEditError('')}} disabled={ownerEditSaving}>닫기</button></div><div className="owner-edit-context"><div><span>등록시간</span><strong>{time(ownerEditing)}</strong></div><div><span>주소</span><strong>{ownerEditing.address}</strong></div><div><span>직원</span><strong>{names[ownerEditing.employee_id]||'직원'}</strong></div></div><form onSubmit={submitOwnerEdit}><label className="owner-edit-address">주소지 변경 (2글자 이상)<input type="text" autoComplete="off" required minLength={2} disabled={ownerEditSaving} value={ownerEditForm.address} onChange={e=>{setOwnerEditForm(v=>({...v,address:e.target.value}));if(ownerEditError)setOwnerEditError('')}} placeholder="변경할 주소를 입력해 주세요"/><small>변경 전: {ownerEditing.address}</small></label><div className="owner-edit-quantities">{[['duvet','이불커버'],['small','수건 소'],['large','수건 대']].map(([key,label])=><label key={key}>{label}<div className="owner-edit-counter"><button type="button" aria-label={`${label} 1개 감소`} disabled={ownerEditSaving} onClick={()=>setOwnerEditForm(v=>({...v,[key]:Math.max(0,(Number(v[key])||0)-1)}))}><Minus size={17}/></button><input aria-label={`${label} 수량 수정`} type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" required disabled={ownerEditSaving} onFocus={e=>{if(e.currentTarget.value==='0')e.currentTarget.select()}} onClick={e=>{if(e.currentTarget.value==='0')e.currentTarget.select()}} value={ownerEditForm[key]} onChange={e=>setOwnerEditForm(v=>({...v,[key]:e.target.value.replace(/\D/g,'')}))} onBlur={()=>setOwnerEditForm(v=>({...v,[key]:v[key]===''?0:v[key]}))}/><button type="button" aria-label={`${label} 1개 증가`} disabled={ownerEditSaving} onClick={()=>setOwnerEditForm(v=>({...v,[key]:(Number(v[key])||0)+1}))}><Plus size={17}/></button></div><small>변경 전 {ownerEditing[key]}개</small></label>)}</div><label className="owner-edit-note">수정 메모 (선택)<textarea disabled={ownerEditSaving} value={ownerEditNote} onChange={e=>setOwnerEditNote(e.target.value)} placeholder="예: 현장 수량 재확인 후 변경" rows={2}/></label>{ownerEditError&&<p role="alert" className="owner-edit-error">{ownerEditError}</p>}<div className="owner-edit-actions"><button type="submit" className="owner-edit-save" disabled={ownerEditSaving}>{ownerEditSaving?'수정 저장 중...':'주소·수량 수정 저장'}</button><button type="button" disabled={ownerEditSaving} onClick={()=>setOwnerEditing(null)}>취소</button></div><p className="muted">저장하면 작업내역이 갱신되고, 주소 및 수량의 수정 전후 내용이 수정이력에 기록됩니다. 금액은 수량이 바뀐 경우에만 달라집니다.</p></form></section>;
-const billingPanel=<section className="panel billing-panel"><div className="billing-heading"><div><h2>선택 작업내역 정산</h2><p className="muted">아래 작업내역에서 체크한 항목만 합산합니다. 기간이나 검색 조건을 변경하면 선택이 초기화됩니다.</p></div><button type="button" onClick={()=>{setSelectedIds([]);setExistingBalanceInput('');setCopyNotice('')}} disabled={!selectedIds.length}>선택 해제</button></div><div className="billing-grid"><div><span>선택 작업</span><strong>{selectedRows.length}건</strong></div><div><span>이불커버</span><strong>{selectedTotal.duvet}개 · {selectedTotal.duvet/2}세트</strong><small>{won(selectedCoverPrice)}</small></div><div><span>수건 소</span><strong>{selectedTotal.small}개</strong><small>{won(selectedSmallPrice)}</small></div><div><span>수건 대</span><strong>{selectedTotal.large}개</strong><small>{won(selectedLargePrice)}</small></div></div><div className="billing-bottom"><div><span>총 청구금액</span><strong>{won(selectedAmount)}</strong></div></div><div className="billing-balance"><label htmlFor="existing-balance">기존 잔액 (원)<span className="balance-input-row"><input id="existing-balance" type="text" inputMode="decimal" autoComplete="off" value={formattedExistingBalance} onChange={e=>{const raw=e.target.value.trim().replace(/^[−–]/,'-');const negative=raw.startsWith('-');const digits=raw.replace(/[^0-9]/g,'').slice(0,12);setExistingBalanceInput(`${negative?'-':''}${digits}`);setCopyNotice('')}} placeholder="예: -100,000" aria-describedby="balance-help"/><button type="button" className="balance-sign-toggle" aria-label="기존 잔액 부호 변경" title="기존 잔액 부호 변경" onClick={()=>{setExistingBalanceInput(v=>v.startsWith('-')?v.slice(1):`-${v}`);setCopyNotice('')}}>+/−</button></span></label><p id="balance-help" className="muted">기존 잔액에서 선택한 작업의 총 청구금액을 차감합니다. 입력한 잔액은 저장되지 않습니다.</p><div className="billing-balance-calculation"><div><span>기존 잔액</span><b>{hasExistingBalance?won(existingBalance):'미입력'}</b></div><div><span>선택한 총 청구금액</span><b>− {won(selectedAmount)}</b></div><div className="billing-remaining"><span>잔액</span><strong className={hasExistingBalance&&remainingBalance<0?'negative-balance':''}>{hasExistingBalance?won(remainingBalance):'입력 대기'}</strong></div></div>{showDepositNotice&&<p className="billing-low-notice" role="status">입금 확인 부탁드려요</p>}</div><div className="billing-actions"><button type="button" className="billing-copy" disabled={!selectedRows.length||!hasExistingBalance} onClick={()=>copySummary(selectedCopyText)}>수량·잔액 복사</button></div>{!hasExistingBalance&&<p className="muted">수량과 잔액을 복사하려면 기존 잔액을 입력해 주세요.</p>}{copyNotice&&<p role="status" className="muted">{copyNotice}</p>}<textarea className="billing-preview" readOnly value={selectedCopyText} placeholder="작업내역을 선택하고 기존 잔액을 입력하면 복사할 내용이 표시됩니다." aria-label="복사용 수량 및 잔액"/></section>;
+const billingPanel=<section className="panel billing-panel"><div className="billing-heading"><div><h2>선택 작업내역 정산</h2><p className="muted">아래 작업내역에서 체크한 항목만 합산합니다. 기간이나 검색 조건을 변경하면 선택이 초기화됩니다.</p></div><button type="button" onClick={()=>{setSelectedIds([]);setExistingBalanceInput('');setCopyNotice('')}} disabled={!selectedIds.length}>선택 해제</button></div><div className="billing-grid"><div><span>선택 작업</span><strong>{selectedRows.length}건</strong></div><div><span>이불커버</span><strong>{selectedTotal.duvet}개 · {selectedTotal.duvet/2}세트</strong><small>{won(selectedCoverPrice)}</small></div><div><span>수건 소</span><strong>{selectedTotal.small}개</strong><small>{won(selectedSmallPrice)}</small></div><div><span>수건 대</span><strong>{selectedTotal.large}개</strong><small>{won(selectedLargePrice)}</small></div></div>{selectedTowelOnlyFee>0&&<div className="billing-extra-fee"><span>수건만 있을 때 추가요금</span><strong>+ {won(selectedTowelOnlyFee)}</strong></div>}<div className="billing-bottom"><div><span>총 청구금액</span><strong>{won(selectedAmount)}</strong></div></div><div className="billing-balance"><label htmlFor="existing-balance">기존 잔액 (원)<span className="balance-input-row"><input id="existing-balance" type="text" inputMode="decimal" autoComplete="off" value={formattedExistingBalance} onChange={e=>{const raw=e.target.value.trim().replace(/^[−–]/,'-');const negative=raw.startsWith('-');const digits=raw.replace(/[^0-9]/g,'').slice(0,12);setExistingBalanceInput(`${negative?'-':''}${digits}`);setCopyNotice('')}} placeholder="예: -100,000" aria-describedby="balance-help"/><button type="button" className="balance-sign-toggle" aria-label="기존 잔액 부호 변경" title="기존 잔액 부호 변경" onClick={()=>{setExistingBalanceInput(v=>v.startsWith('-')?v.slice(1):`-${v}`);setCopyNotice('')}}>+/−</button></span></label><p id="balance-help" className="muted">기존 잔액에서 선택한 작업의 총 청구금액을 차감합니다. 입력한 잔액은 저장되지 않습니다.</p><div className="billing-balance-calculation"><div><span>기존 잔액</span><b>{hasExistingBalance?won(existingBalance):'미입력'}</b></div><div><span>선택한 총 청구금액</span><b>− {won(selectedAmount)}</b></div><div className="billing-remaining"><span>잔액</span><strong className={hasExistingBalance&&remainingBalance<0?'negative-balance':''}>{hasExistingBalance?won(remainingBalance):'입력 대기'}</strong></div></div>{showDepositNotice&&<p className="billing-low-notice" role="status">입금 확인 부탁드려요</p>}</div><div className="billing-actions"><button type="button" className="billing-copy" disabled={!selectedRows.length||!hasExistingBalance} onClick={()=>copySummary(selectedCopyText)}>수량·잔액 복사</button></div>{!hasExistingBalance&&<p className="muted">수량과 잔액을 복사하려면 기존 잔액을 입력해 주세요.</p>}{copyNotice&&<p role="status" className="muted">{copyNotice}</p>}<textarea className="billing-preview" readOnly value={selectedCopyText} placeholder="작업내역을 선택하고 기존 잔액을 입력하면 복사할 내용이 표시됩니다." aria-label="복사용 수량 및 잔액"/></section>;
 if(!db)return <div className="center"><div className="login"><h1>무무베딩 수량관리</h1><p>클라우드 연결 전입니다. 프로젝트의 README 안내에 따라 Supabase 환경변수를 설정해 주세요.</p></div></div>;
 if(!ready)return <div className="center">불러오는 중...</div>;
 if(recoveryRoute)return <div className="center"><form className="login password-reset-form" onSubmit={submitNewPassword}>
@@ -550,7 +586,11 @@ if(!profile.approved)return <div className="center"><div className="login"><div 
 const tabs=owner?[['dashboard','대시보드',LayoutDashboard],['entries','작업내역',ClipboardList],['history','수정이력',History],['staff','직원관리',Users]]:[['entry','수량 등록',Plus],['clock',currentAttendance?'퇴근':'출근',Clock3],['leave','휴가 신청',CalendarDays],['mine','내 기록 수정',ClipboardList],['history','수정이력',History]];
 const shownChanges=changes.filter(x=>owner||x.changed_by===session.user.id);
 return <div className="shell"><header><div><div className="brand">MUMU BEDDING</div><h1>수량관리 시스템</h1></div><div className="user"><span>{profile.name} {owner?'· 사업주':''}</span><button title="로그아웃" onClick={logout}><LogOut size={17}/></button></div></header><nav>{tabs.map(([id,label,Icon])=><button key={id} className={tab===id?'selected':''} onClick={()=>setTab(id)}><Icon size={17}/>{label}</button>)}</nav><main>{notice&&<div className="notice">{notice}<button onClick={()=>setNotice('')}>닫기</button></div>}
-{tab==='entry'&&<section className="panel editor"><h2>{editing?'작업내역 수정':'작업 수량 등록'}</h2><form onSubmit={save}><div className="address-entry-block">
+{tab==='entry'&&<section className="panel editor"><h2>{editing?'작업내역 수정':'작업 수량 등록'}</h2>
+ {!editing&&<div className={hasCheckedInToday?'entry-attendance-ok':'entry-attendance-required'} role="status">
+  {hasCheckedInToday?<><strong>✓ 오늘 출근 등록 확인</strong><span>오늘은 수량을 등록할 수 있습니다. 퇴근했어도 당일 등록은 가능합니다.</span></>:<><strong>{hrReady?'오늘 출근 등록이 필요합니다.':'출근 기록 확인 중…'}</strong><span>{hrError?'근태 설정 또는 기록을 확인해 주세요.': '출근 기록이 없는 직원은 신규 작업 수량을 등록할 수 없습니다.'}</span><button type="button" onClick={()=>setTab('clock')}>출근 화면으로 이동</button></>}
+ </div>}
+ <form onSubmit={save}><div className="address-entry-block">
  <div className="address-method-switch" role="tablist" aria-label="주소 입력 방식">
   <button type="button" role="tab" aria-selected={addressMethod==='search'} className={addressMethod==='search'?'active':''} onClick={()=>setAddressMethod('search')}>주소 검색 · 직접 입력</button>
   <button type="button" role="tab" aria-selected={addressMethod==='photo'} className={addressMethod==='photo'?'active':''} onClick={()=>setAddressMethod('photo')}><Camera size={17}/> 사진으로 주소 읽기</button>
@@ -571,7 +611,7 @@ return <div className="shell"><header><div><div className="brand">MUMU BEDDING</
   <label>사진 인식 결과 또는 신규 주소 (2글자 이상)<input autoComplete="off" required minLength={2} value={form.address} onChange={e=>editAddress(e.target.value)} placeholder="인식한 주소를 확인하거나 직접 입력하세요"/></label>
   <button type="button" className="photo-confirm" disabled={photoBusy||normalizedAddress(form.address).length<2} onClick={()=>{setAddressMethod('search');setNotice('주소를 확인한 뒤 수량을 입력해 주세요.')}}>주소 확인 · 수량 입력하기</button>
  </div>}
- </div><div className="quantities">{[['duvet','이불커버'],['small','수건 소'],['large','수건 대']].map(([k,label])=><div className="quantity" key={k}><span>{label}</span>{k==='duvet'&&<small className="duvet-description">큰 것은 모두 이불로 세며, 다리지 않은 것도 포함합니다.</small>}<div><button type="button" onClick={()=>setForm(v=>({...v,[k]:Math.max(0,(Number(v[k])||0)-1)}))}><Minus size={18}/></button><input className="quantity-input" type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" onFocus={e=>{if(e.currentTarget.value==='0')e.currentTarget.select()}} onClick={e=>{if(e.currentTarget.value==='0')e.currentTarget.select()}} aria-label={`${label} 수량 직접 입력`} value={form[k]} onChange={e=>setForm(v=>({...v,[k]:e.target.value===""?"":e.target.value.replace(/\D/g,"")}))} onBlur={()=>setForm(v=>({...v,[k]:v[k]===""?0:v[k]}))}/><button type="button" onClick={()=>setForm(v=>({...v,[k]:(Number(v[k])||0)+1}))}><Plus size={18}/></button></div></div>)}</div>{editing&&<><label>수정 사유<select value={reason} onChange={e=>setReason(e.target.value)}>{['주소지 수정','이불커버 수량 수정','수건 소 수량 수정','수건 대 수량 수정','전체 수정'].map(x=><option key={x}>{x}</option>)}</select></label><label>상세 수정 사유<textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="수정 이유를 입력하세요"/></label></>}<button className="primary" disabled={busy||photoBusy}>{busy||photoBusy?'처리 중...':editing?'수정 즉시 반영':'주소·수량 확인하기'}</button>{editing&&<button type="button" onClick={()=>{setEditing(null);setForm(empty());setChosenExistingAddress('');setPhotoMatches([]);setAddressMethod('search')}}>수정 취소</button>}</form><dialog ref={confirmDialogRef} className="entry-confirm-dialog" aria-labelledby="entry-confirm-title" onCancel={e=>{if(busy)e.preventDefault();else setPendingEntry(null)}} onClose={()=>{if(!busy)setPendingEntry(null)}}>{pendingEntry&&<div className="entry-confirm-content"><div className="entry-confirm-badge">등록 전 확인</div><h2 id="entry-confirm-title">주소와 수량이 맞나요?</h2><p className="entry-confirm-explanation">다시 한번 확인한 뒤 <b>확인 후 등록</b>을 눌러야 작업내역이 저장됩니다.</p><dl className="entry-confirm-details"><div className="entry-confirm-address"><dt>주소지</dt><dd>{pendingEntry.address}</dd></div><div><dt>이불커버</dt><dd>{pendingEntry.duvet.toLocaleString('ko-KR')}개</dd></div><div><dt>수건 소</dt><dd>{pendingEntry.small.toLocaleString('ko-KR')}개</dd></div><div><dt>수건 대</dt><dd>{pendingEntry.large.toLocaleString('ko-KR')}개</dd></div></dl>{confirmError&&<p className="entry-confirm-error" role="alert">{confirmError}</p>}<div className="entry-confirm-actions"><button type="button" autoFocus disabled={busy} onClick={()=>{setPendingEntry(null);setConfirmError('')}}>돌아가서 수정</button><button type="button" className="entry-confirm-submit" disabled={busy} onClick={confirmNewEntry}>{busy?'등록 중...':'확인 후 등록'}</button></div></div>}</dialog></section>}
+ </div><div className="quantities">{[['duvet','이불커버'],['small','수건 소'],['large','수건 대']].map(([k,label])=><div className="quantity" key={k}><span>{label}</span>{k==='duvet'&&<small className="duvet-description">큰 것은 모두 이불로 세며, 다리지 않은 것도 포함합니다.</small>}<div><button type="button" onClick={()=>setForm(v=>({...v,[k]:Math.max(0,(Number(v[k])||0)-1)}))}><Minus size={18}/></button><input className="quantity-input" type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" onFocus={e=>{if(e.currentTarget.value==='0')e.currentTarget.select()}} onClick={e=>{if(e.currentTarget.value==='0')e.currentTarget.select()}} aria-label={`${label} 수량 직접 입력`} value={form[k]} onChange={e=>setForm(v=>({...v,[k]:e.target.value===""?"":e.target.value.replace(/\D/g,"")}))} onBlur={()=>setForm(v=>({...v,[k]:v[k]===""?0:v[k]}))}/><button type="button" onClick={()=>setForm(v=>({...v,[k]:(Number(v[k])||0)+1}))}><Plus size={18}/></button></div></div>)}</div>{editing&&<><label>수정 사유<select value={reason} onChange={e=>setReason(e.target.value)}>{['주소지 수정','이불커버 수량 수정','수건 소 수량 수정','수건 대 수량 수정','전체 수정'].map(x=><option key={x}>{x}</option>)}</select></label><label>상세 수정 사유<textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="수정 이유를 입력하세요"/></label></>}<button className="primary" disabled={busy||photoBusy||(!editing&&(!hrReady||needsCheckIn||!!hrError))}>{busy||photoBusy?'처리 중...':editing?'수정 즉시 반영':needsCheckIn?'출근 후 등록 가능':'주소·수량 확인하기'}</button>{editing&&<button type="button" onClick={()=>{setEditing(null);setForm(empty());setChosenExistingAddress('');setPhotoMatches([]);setAddressMethod('search')}}>수정 취소</button>}</form><dialog ref={confirmDialogRef} className="entry-confirm-dialog" aria-labelledby="entry-confirm-title" onCancel={e=>{if(busy)e.preventDefault();else setPendingEntry(null)}} onClose={()=>{if(!busy)setPendingEntry(null)}}>{pendingEntry&&<div className="entry-confirm-content"><div className="entry-confirm-badge">등록 전 확인</div><h2 id="entry-confirm-title">주소와 수량이 맞나요?</h2><p className="entry-confirm-explanation">다시 한번 확인한 뒤 <b>확인 후 등록</b>을 눌러야 작업내역이 저장됩니다.</p><dl className="entry-confirm-details"><div className="entry-confirm-address"><dt>주소지</dt><dd>{pendingEntry.address}</dd></div><div><dt>이불커버</dt><dd>{pendingEntry.duvet.toLocaleString('ko-KR')}개</dd></div><div><dt>수건 소</dt><dd>{pendingEntry.small.toLocaleString('ko-KR')}개</dd></div><div><dt>수건 대</dt><dd>{pendingEntry.large.toLocaleString('ko-KR')}개</dd></div></dl>{confirmError&&<p className="entry-confirm-error" role="alert">{confirmError}</p>}<div className="entry-confirm-actions"><button type="button" autoFocus disabled={busy} onClick={()=>{setPendingEntry(null);setConfirmError('')}}>돌아가서 수정</button><button type="button" className="entry-confirm-submit" disabled={busy||needsCheckIn||!!hrError} onClick={confirmNewEntry}>{busy?'등록 중...':needsCheckIn?'출근 후 등록 가능':'확인 후 등록'}</button></div></div>}</dialog></section>}
 {['dashboard','entries','mine'].includes(tab)&&<><div className="toolbar"><div className="date-range"><div className="preset-buttons">{[['today','오늘'],['twoWeeks','최근 2주'],['month','최근 한 달']].map(([id,label])=><button key={id} type="button" className={preset===id?'selected-preset':''} onClick={()=>choosePreset(id)}>{label}</button>)}</div><label>시작일 <input type="date" value={startDate} max={endDate} onChange={e=>{setStartDate(e.target.value);setPreset('custom')}}/></label><label>종료일 <input type="date" value={endDate} min={startDate} onChange={e=>{setEndDate(e.target.value);setPreset('custom')}}/></label></div>{owner&&<><label>직원<select value={person} onChange={e=>setPerson(e.target.value)}><option value="all">전체 직원</option>{staff.filter(p=>p.approved).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>시간대<select value={shift} onChange={e=>setShift(e.target.value)}><option>전체</option><option>오전</option><option>오후</option></select></label><button onClick={exportXlsx}><Download size={16}/> 엑셀</button></>}<button onClick={load}><RefreshCw size={16}/> 새로고침</button></div><div className="cards">{[['활동 직원',people(filtered)+'명'],['이불커버',total.duvet+'개'],['수건 소',total.small+'개'],['수건 대',total.large+'개'],['작업 건수',filtered.length+'건']].map(([k,v])=><div className="metric" key={k}><span>{k}</span><strong>{v}</strong></div>)}</div></>}
 
 {hrError&&<p role="alert" className="hr-error">{hrError}</p>}
@@ -595,8 +635,8 @@ return <div className="shell"><header><div><div className="brand">MUMU BEDDING</
  <form className="hr-radius-settings" onSubmit={updateRadius}><strong><MapPin size={16}/> 출퇴근 기준 근무지</strong><p>{workplace.address||WORKPLACE_ADDRESS}</p><label>근무지 반경 (100~2,000m)<input inputMode="numeric" type="number" min="100" max="2000" step="10" value={radiusInput} onChange={e=>setRadiusInput(e.target.value)}/></label><button disabled={hrBusy||!!hrError} type="submit">반경 저장</button><p className="muted">위치는 중앙로1261번길 77 기준입니다. 반경 안에서 출근할 수 있고, 밖으로 나가면 위치가 안정적으로 확인되는 경우 자동 퇴근합니다.</p></form>
  </section>}
 {tab==='dashboard'&&<section className="panel"><h2>직원별 이불커버 · 근무일수</h2><p className="muted">선택한 기간의 등록 기록을 기준으로 집계합니다. 근무일수는 기록이 1건 이상 있는 날짜를 하루로 계산하며, 실제 출퇴근 기록과는 다를 수 있습니다.</p><div className="scroll"><table><thead><tr><th>직원</th><th>이불커버 합계</th><th>근무일수</th><th>작업 건수</th></tr></thead><tbody>{staffSummary.map(p=><tr key={p.id}><td>{p.name}</td><td>{p.duvet.toLocaleString('ko-KR')}개</td><td>{p.days.size}일</td><td>{p.count.toLocaleString('ko-KR')}건</td></tr>)}{!staffSummary.length&&<tr><td colSpan={4}>해당 기간의 등록 기록이 없습니다.</td></tr>}</tbody></table></div></section>}
-{tab==='entries'&&<>{billingPanel}{ownerEditPanel}<section className="panel"><div className="owner-list-heading"><div><h2>전체 작업 내역</h2><p className="muted">체크박스로 정산할 작업을 선택하세요. 주소·수량 수정은 한 건만 선택하거나 해당 행의 ‘수정’ 버튼을 누르세요.</p></div><button type="button" className="owner-edit-selected" disabled={selectedRows.length!==1||ownerEditSaving} onClick={editSelectedOwnerEntry}>선택한 1건 주소·수량 수정</button></div><div className="owner-address-search"><label htmlFor="owner-entry-address-search"><Search size={16}/> 주소 검색</label><input id="owner-entry-address-search" type="search" value={addressSearch} onChange={e=>setAddressSearch(e.target.value)} placeholder="주소 일부를 입력해 작업내역 검색"/><span className="muted">{filtered.length.toLocaleString('ko-KR')}건 표시</span></div>{entryTable(filtered,true,true)}</section></>}
-{tab==='mine'&&<section className="panel"><h2>내 기록 수정 <small>작업내역을 확인하고 수정할 수 있습니다.</small></h2>{entryTable(filtered,true)}</section>}
+{tab==='entries'&&<>{billingPanel}{ownerEditPanel}<section className="panel"><div className="owner-list-heading"><div><h2>전체 작업 내역</h2><p className="muted">체크박스로 정산할 작업을 선택하세요. 주소·수량 수정은 한 건만 선택하거나 해당 행의 ‘수정’ 버튼을 누르세요.</p></div><button type="button" className="owner-edit-selected" disabled={selectedRows.length!==1||ownerEditSaving} onClick={editSelectedOwnerEntry}>선택한 1건 주소·수량 수정</button></div><div className="owner-address-search"><label htmlFor="owner-entry-address-search"><Search size={16}/> 주소 검색</label><input id="owner-entry-address-search" type="search" value={addressSearch} onChange={e=>setAddressSearch(e.target.value)} placeholder="주소 일부를 입력해 작업내역 검색"/><span className="muted">{filtered.length.toLocaleString('ko-KR')}건 표시</span></div>{ownerListTable}</section></>}
+{tab==='mine'&&<section className="panel"><h2>내 기록 수정 <small>작업내역을 확인하고 수정할 수 있습니다.</small></h2>{employeeListTable}</section>}
 
 {tab==='history'&&<section className="panel"><h2>수정 이력 <small>수정 전후 수량은 삭제되지 않습니다.</small></h2><div className="history">{shownChanges.map(c=><div className="change" key={c.id}><div className="changehead"><b>{c.reason}</b><span>{time(c)} · {names[c.changed_by]||'직원'}</span></div><div className="diff"><div><small>수정 전</small><p>{c.before_values.address}</p><p>이불 {c.before_values.duvet} · 소 {c.before_values.small} · 대 {c.before_values.large}</p></div><div><small>수정 후</small><p>{c.after_values.address}</p><p>이불 {c.after_values.duvet} · 소 {c.after_values.small} · 대 {c.after_values.large}</p></div></div>{c.note&&<p className="muted">사유: {c.note}</p>}</div>)}{!shownChanges.length&&<p className="muted">수정 이력이 없습니다.</p>}</div></section>}
 {tab==='staff'&&<section className="panel"><h2>직원 관리</h2><p className="muted">직원 이름과 가입 이메일을 확인하고, 가입 승인 상태를 관리할 수 있습니다.</p>{staffEmailError&&<p className="staff-email-warning" role="alert">{staffEmailError}</p>}{staff.map(p=><div className="staff" key={p.id}><div className="staff-identity"><b>{p.name}</b><small className="staff-email">{staffEmails[p.id]|| (staffEmailError?'이메일 조회 설정 필요':'등록 이메일 없음')}</small><small>{p.role==='owner'?'사업주':p.approved?'활동 가능':'승인 대기 / 정지'}</small></div>{p.role!=='owner'&&<button onClick={()=>approve(p)}>{p.approved?'계정 정지':'승인 / 활성화'}</button>}</div>)}</section>}

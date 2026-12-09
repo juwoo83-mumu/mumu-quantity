@@ -166,3 +166,16 @@
 
 /* 사업주 정산: 잔액이 20,000원 미만인 경우 안내 */
 .billing-low-notice{margin:10px 0 0;color:#a53229;font-size:14px;font-weight:700;}
+
+/* 신규 수량 등록은 당일 출근 등록 확인 후 허용 */
+.entry-attendance-ok,.entry-attendance-required{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 16px;padding:13px 15px;border-radius:12px}
+.entry-attendance-ok{background:#edf8ef;border:1px solid #a8d8b0;color:#185b36}
+.entry-attendance-required{background:#fff7ec;border:1px solid #f2c17b;color:#74430d}
+.entry-attendance-ok strong,.entry-attendance-required strong{font-weight:750}
+.entry-attendance-ok span,.entry-attendance-required span{font-size:.94rem;line-height:1.5}
+.entry-attendance-required button{margin-left:auto;white-space:nowrap;background:#875018;color:#fff;border:0;border-radius:9px;padding:9px 13px;cursor:pointer}
+@media(max-width:600px){.entry-attendance-required button{width:100%;margin-left:0}}
+
+/* 수건 단독 작업 추가요금 */
+.billing-extra-fee{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 14px;margin-top:10px;background:var(--surface,#f7faf7);border:1px solid #dbe8de;border-radius:10px;font-size:14px}
+.billing-extra-fee strong{white-space:nowrap}
