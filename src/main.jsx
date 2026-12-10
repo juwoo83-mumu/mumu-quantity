@@ -139,6 +139,22 @@ useEffect(()=>{
 },[]);
 useEffect(()=>{if(!session){setProfile(null);return}db.from('profiles').select('*').eq('id',session.user.id).single().then(({data,error})=>{setProfile(data);if(error)setNotice(error.message)})},[session]);
 const owner=profile?.role==='owner';
+const [newInquiryCount,setNewInquiryCount]=useState(0);
+// 신규 문의 배지는 승인된 사업주만 조회하며 30초마다 최신 상태를 확인합니다.
+useEffect(()=>{
+ if(!db||!owner||!profile?.approved){setNewInquiryCount(0);return;}
+ let live=true;
+ const refresh=async()=>{
+  const {count,error}=await db.from('customer_inquiries').select('id',{count:'exact',head:true}).eq('status','신규');
+  if(live&&!error)setNewInquiryCount(count||0);
+ };
+ refresh();
+ const timer=window.setInterval(refresh,30000);
+ const onFocus=()=>refresh();
+ window.addEventListener('focus',onFocus);
+ return()=>{live=false;window.clearInterval(timer);window.removeEventListener('focus',onFocus);};
+},[owner,profile?.approved,profile?.id]);
+
 useEffect(()=>{if(profile?.role==='owner'&&tab==='entry')setTab('dashboard')},[profile?.role]);
 const attendanceWorkDay=a=>a.work_date||workDateKST({created_at:a.check_in_at});
 const currentAttendance=attendance.find(a=>a.employee_id===session?.user?.id&&!a.check_out_at&&attendanceWorkDay(a)===todayKst);
@@ -586,7 +602,7 @@ if(!profile)return <div className="center">계정 정보를 불러오는 중...<
 if(!profile.approved)return <div className="center"><div className="login"><div className="brand">MUMU BEDDING</div><h2>사업주 승인 대기 중</h2><p>{profile.name}님의 계정이 생성되었습니다. 사업주 승인 후 수량을 등록할 수 있습니다.</p><button onClick={()=>location.reload()}>승인 상태 새로고침</button><button className="plain" onClick={logout}>로그아웃</button></div></div>;
 const tabs=owner?[['dashboard','대시보드',LayoutDashboard],['inquiries','신규 고객 문의',Users],['entries','작업내역',ClipboardList],['history','수정이력',History],['staff','직원관리',Users]]:[['entry','수량 등록',Plus],['clock',currentAttendance?'퇴근':'출근',Clock3],['leave','휴가 신청',CalendarDays],['mine','내 기록 수정',ClipboardList],['history','수정이력',History]];
 const shownChanges=changes.filter(x=>owner||x.changed_by===session.user.id);
-return <div className="shell"><header><div><div className="brand">MUMU BEDDING</div><h1>수량관리 시스템</h1></div><div className="user"><span>{profile.name} {owner?'· 사업주':''}</span><button title="로그아웃" onClick={logout}><LogOut size={17}/></button></div></header><nav>{tabs.map(([id,label,Icon])=><button key={id} className={tab===id?'selected':''} onClick={()=>setTab(id)}><Icon size={17}/>{label}</button>)}</nav><main>{notice&&<div className="notice">{notice}<button onClick={()=>setNotice('')}>닫기</button></div>}
+return <div className="shell"><header><div><div className="brand">MUMU BEDDING</div><h1>수량관리 시스템</h1></div><div className="user"><span>{profile.name} {owner?'· 사업주':''}</span><button title="로그아웃" onClick={logout}><LogOut size={17}/></button></div></header><nav>{tabs.map(([id,label,Icon])=><button key={id} className={tab===id?'selected':''} onClick={()=>setTab(id)}><Icon size={17}/>{label}{id==='inquiries'&&newInquiryCount>0&&<span aria-label={`신규 고객 문의 ${newInquiryCount}건`} title={`신규 접수 ${newInquiryCount}건`} style={{display:'inline-flex',alignItems:'center',justifyContent:'center',minWidth:20,height:20,padding:'0 5px',marginLeft:5,borderRadius:99,background:'#dc2626',color:'#fff',fontSize:12,fontWeight:700,boxSizing:'border-box'}}>{newInquiryCount>99?'99+':newInquiryCount}</span>}</button>)}</nav><main>{notice&&<div className="notice">{notice}<button onClick={()=>setNotice('')}>닫기</button></div>}
 {tab==='entry'&&<section className="panel editor"><h2>{editing?'작업내역 수정':'작업 수량 등록'}</h2>
  {!editing&&<div className={hasCheckedInToday?'entry-attendance-ok':'entry-attendance-required'} role="status">
   {hasCheckedInToday?<><strong>✓ 오늘 출근 등록 확인</strong><span>오늘은 수량을 등록할 수 있습니다. 퇴근했어도 당일 등록은 가능합니다.</span></>:<><strong>{hrReady?'오늘 출근 등록이 필요합니다.':'출근 기록 확인 중…'}</strong><span>{hrError?'근태 설정 또는 기록을 확인해 주세요.': '출근 기록이 없는 직원은 신규 작업 수량을 등록할 수 없습니다.'}</span><button type="button" onClick={()=>setTab('clock')}>출근 화면으로 이동</button></>}
@@ -640,7 +656,7 @@ return <div className="shell"><header><div><div className="brand">MUMU BEDDING</
 {tab==='mine'&&<section className="panel"><h2>내 기록 수정 <small>작업내역을 확인하고 수정할 수 있습니다.</small></h2>{employeeListTable}</section>}
 
 {tab==='history'&&<section className="panel"><h2>수정 이력 <small>수정 전후 수량은 삭제되지 않습니다.</small></h2><div className="history">{shownChanges.map(c=><div className="change" key={c.id}><div className="changehead"><b>{c.reason}</b><span>{time(c)} · {names[c.changed_by]||'직원'}</span></div><div className="diff"><div><small>수정 전</small><p>{c.before_values.address}</p><p>이불 {c.before_values.duvet} · 소 {c.before_values.small} · 대 {c.before_values.large}</p></div><div><small>수정 후</small><p>{c.after_values.address}</p><p>이불 {c.after_values.duvet} · 소 {c.after_values.small} · 대 {c.after_values.large}</p></div></div>{c.note&&<p className="muted">사유: {c.note}</p>}</div>)}{!shownChanges.length&&<p className="muted">수정 이력이 없습니다.</p>}</div></section>}
-{owner&&tab==='inquiries'&&<CustomerInquiries db={db}/>}
+{owner&&tab==='inquiries'&&<CustomerInquiries db={db} onCountChange={setNewInquiryCount}/>}
 {tab==='staff'&&<section className="panel"><h2>직원 관리</h2><p className="muted">직원 이름과 가입 이메일을 확인하고, 가입 승인 상태를 관리할 수 있습니다.</p>{staffEmailError&&<p className="staff-email-warning" role="alert">{staffEmailError}</p>}{staff.map(p=><div className="staff" key={p.id}><div className="staff-identity"><b>{p.name}</b><small className="staff-email">{staffEmails[p.id]|| (staffEmailError?'이메일 조회 설정 필요':'등록 이메일 없음')}</small><small>{p.role==='owner'?'사업주':p.approved?'활동 가능':'승인 대기 / 정지'}</small></div>{p.role!=='owner'&&<button onClick={()=>approve(p)}>{p.approved?'계정 정지':'승인 / 활성화'}</button>}</div>)}</section>}
 </main><footer>© 무무베딩 · 현장 수량관리</footer></div>}
 createRoot(document.getElementById('root')).render(<App/>);
