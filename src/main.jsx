@@ -140,6 +140,11 @@ useEffect(()=>{
 useEffect(()=>{if(!session){setProfile(null);return}db.from('profiles').select('*').eq('id',session.user.id).single().then(({data,error})=>{setProfile(data);if(error)setNotice(error.message)})},[session]);
 const owner=profile?.role==='owner';
 const [newInquiryCount,setNewInquiryCount]=useState(0);
+const refreshInquiryBadge=async()=>{
+ if(!db||!owner||!profile?.approved)return;
+ const {count,error}=await db.from('customer_inquiries').select('id',{count:'exact',head:true}).eq('status','신규');
+ if(!error)setNewInquiryCount(count||0);
+};
 // 신규 문의 배지는 승인된 사업주만 조회하며 30초마다 최신 상태를 확인합니다.
 useEffect(()=>{
  if(!db||!owner||!profile?.approved){setNewInquiryCount(0);return;}
@@ -656,7 +661,7 @@ return <div className="shell"><header><div><div className="brand">MUMU BEDDING</
 {tab==='mine'&&<section className="panel"><h2>내 기록 수정 <small>작업내역을 확인하고 수정할 수 있습니다.</small></h2>{employeeListTable}</section>}
 
 {tab==='history'&&<section className="panel"><h2>수정 이력 <small>수정 전후 수량은 삭제되지 않습니다.</small></h2><div className="history">{shownChanges.map(c=><div className="change" key={c.id}><div className="changehead"><b>{c.reason}</b><span>{time(c)} · {names[c.changed_by]||'직원'}</span></div><div className="diff"><div><small>수정 전</small><p>{c.before_values.address}</p><p>이불 {c.before_values.duvet} · 소 {c.before_values.small} · 대 {c.before_values.large}</p></div><div><small>수정 후</small><p>{c.after_values.address}</p><p>이불 {c.after_values.duvet} · 소 {c.after_values.small} · 대 {c.after_values.large}</p></div></div>{c.note&&<p className="muted">사유: {c.note}</p>}</div>)}{!shownChanges.length&&<p className="muted">수정 이력이 없습니다.</p>}</div></section>}
-{owner&&tab==='inquiries'&&<CustomerInquiries db={db} onCountChange={setNewInquiryCount}/>}
+{owner&&tab==='inquiries'&&<CustomerInquiries db={db} onCountChange={refreshInquiryBadge}/>}
 {tab==='staff'&&<section className="panel"><h2>직원 관리</h2><p className="muted">직원 이름과 가입 이메일을 확인하고, 가입 승인 상태를 관리할 수 있습니다.</p>{staffEmailError&&<p className="staff-email-warning" role="alert">{staffEmailError}</p>}{staff.map(p=><div className="staff" key={p.id}><div className="staff-identity"><b>{p.name}</b><small className="staff-email">{staffEmails[p.id]|| (staffEmailError?'이메일 조회 설정 필요':'등록 이메일 없음')}</small><small>{p.role==='owner'?'사업주':p.approved?'활동 가능':'승인 대기 / 정지'}</small></div>{p.role!=='owner'&&<button onClick={()=>approve(p)}>{p.approved?'계정 정지':'승인 / 활성화'}</button>}</div>)}</section>}
 </main><footer>© 무무베딩 · 현장 수량관리</footer></div>}
 createRoot(document.getElementById('root')).render(<App/>);
