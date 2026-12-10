@@ -12,7 +12,7 @@ export default function CustomerInquiries({db,onCountChange}){
   const {data,error:e}=await db.from('customer_inquiries')
    .select('id,created_at,contact_name,phone,property_location,property_count,bedding_sets,message,status,admin_note,contacted_at')
    .order('created_at',{ascending:false}).limit(500);
-  if(e)setError('조회에 실패했습니다: '+e.message);else {setItems(data||[]);onCountChange?.((data||[]).filter(x=>x.status==='신규').length);}
+  if(e)setError('조회에 실패했습니다: '+e.message);else {setItems(data||[]);onCountChange?.();}
   setLoading(false);
  }
  useEffect(()=>{refresh()},[]);
