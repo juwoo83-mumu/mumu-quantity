@@ -3,7 +3,7 @@ import React,{useEffect,useState} from 'react';
 const STATES=['신규','연락중','견적안내','연락완료','계약완료','보류','종료'];
 const formatDate=x=>x?new Date(x).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'—';
 
-export default function CustomerInquiries({db}){
+export default function CustomerInquiries({db,onCountChange}){
  const [items,setItems]=useState([]),[error,setError]=useState(''),[loading,setLoading]=useState(true);
  const [search,setSearch]=useState(''),[filter,setFilter]=useState('전체'),[selected,setSelected]=useState(null);
  const [status,setStatus]=useState('신규'),[memo,setMemo]=useState(''),[contacted,setContacted]=useState(false),[saving,setSaving]=useState(false);
@@ -12,7 +12,7 @@ export default function CustomerInquiries({db}){
   const {data,error:e}=await db.from('customer_inquiries')
    .select('id,created_at,contact_name,phone,property_location,property_count,bedding_sets,message,status,admin_note,contacted_at')
    .order('created_at',{ascending:false}).limit(500);
-  if(e)setError('조회에 실패했습니다: '+e.message);else setItems(data||[]);
+  if(e)setError('조회에 실패했습니다: '+e.message);else {setItems(data||[]);onCountChange?.((data||[]).filter(x=>x.status==='신규').length);}
   setLoading(false);
  }
  useEffect(()=>{refresh()},[]);
