@@ -89,6 +89,7 @@ grant execute on function public.sync_delivery_address_directory(jsonb) to servi
 
 alter table public.entries add column if not exists delivery_address_id text
  references public.delivery_address_directory(id);
+alter table public.entries add column if not exists delivery_room_confirmed boolean not null default false;
 create index if not exists entries_delivery_address_idx on public.entries(delivery_address_id);
 
 -- Enforce at the DB layer: browser-side validation cannot be bypassed with direct inserts.
@@ -96,6 +97,7 @@ create index if not exists entries_delivery_address_idx on public.entries(delive
 create or replace function public.enforce_delivery_address_directory()
 returns trigger language plpgsql security invoker set search_path='' as $fn$
 declare room public.delivery_address_directory%rowtype;
+declare sibling_count integer;
 begin
  if TG_OP='UPDATE' then
   if new.address is not distinct from old.address and
@@ -119,6 +121,14 @@ begin
  if not found then raise exception '배송 주소록에 없는 숙소는 등록할 수 없습니다'; end if;
  if room.source='dispatch' and room.synced_at < now()-interval '30 minutes' then
   raise exception '배송 주소록 동기화가 오래되었습니다. 주소록을 새로고침해 주세요';
+ end if;
+ if TG_OP='INSERT' then
+  select count(*) into sibling_count from public.delivery_address_directory d
+  where d.active=true and regexp_replace(lower(d.building_address),'[^가-힣a-z0-9]','','g')
+          =regexp_replace(lower(room.building_address),'[^가-힣a-z0-9]','','g');
+  if sibling_count>1 and not new.delivery_room_confirmed then
+    raise exception '동일 건물에 여러 숙소가 있습니다. 호실 재확인 후 등록해 주세요';
+  end if;
  end if;
  new.address=room.display_address;
  return new;
