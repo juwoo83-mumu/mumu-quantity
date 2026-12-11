@@ -47,7 +47,7 @@ begin
  end if;
  if exists (
   select 1 from jsonb_array_elements(p_rooms) r
-  where length(btrim(coalesce(r->>'id','')))<1 or length(btrim(coalesce(r->>'address','')))<2
+  where length(btrim(coalesce(r->>'id','')))<1 or length(btrim(coalesce(r->>'address','')))<1
  ) then raise exception '배송 주소록에 필수 정보가 없는 숙소가 있습니다'; end if;
  if (select count(distinct btrim(r->>'id')) from jsonb_array_elements(p_rooms) r)
     <> jsonb_array_length(p_rooms) then
