@@ -54,16 +54,16 @@ export default function DeliveryAddressPicker({accessToken,selected,onSelect,cur
    <button type="button" onClick={()=>setRefreshKey(value=>value+1)}>주소록 새로고침</button>
   </div>
   <p className="muted">배송관리에 등록된 숙소를 검색해 선택하세요. 직접 입력한 주소는 등록할 수 없습니다. 예외: 1f, 2f, 3f, 5f, 6f, sk.</p>
-  <label>숙소 주소·이름·호수 검색
+  <label>숙소 주소·층·호수·숙소명 검색
    <input type="search" autoComplete="off" value={query}
-    onChange={event=>type(event.target.value)} placeholder="예: 성미산로, 102호, 5f, sk"/>
+    onChange={event=>type(event.target.value)} placeholder="예: 성미산로, 3층, 501호, 바람채, 5f, sk"/>
   </label>
   {state==='loading'&&<p className="muted" role="status">배송 주소록을 확인하고 있습니다…</p>}
   {state==='error'&&<p className="address-error" role="alert">{message}</p>}
   {selected?<div className="directory-selected" role="status">
     <div><strong>선택한 숙소</strong><span>{selected.room_name}</span></div>
     <p>{selected.building_address}</p>
-    {selected.sameBuildingCount>1&&<p className="directory-unit-warning">같은 건물에 {selected.sameBuildingCount}개 숙소가 있습니다. 등록 확정 시 호실을 다시 확인해야 합니다.</p>}
+    {selected.sameBuildingCount>1&&<p className="directory-unit-warning">같은 건물에 {selected.sameBuildingCount}개 숙소가 있습니다. 층·호수·숙소명(예: 바람채·햇살채)을 다시 확인해 주세요.</p>}
     <button type="button" onClick={()=>{onSelect(null);setQuery('')}}>다른 숙소 선택</button>
    </div>:query&&compact(query).length>=2?<div className="address-candidates directory-candidates">
      <strong>주소록 검색 결과 · {matching.length}개 표시</strong>
