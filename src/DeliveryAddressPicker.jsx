@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 
-import {SPECIAL,compact,sameBuildingCount,specialFromInput,matchingRooms} from './deliveryAddresses.js';
+import {SPECIAL,compact,buildingKey,sameBuildingCount,specialFromInput,matchingRooms} from './deliveryAddresses.js';
 
 export default function DeliveryAddressPicker({accessToken,selected,onSelect,currentAddress}){
  const[rooms,setRooms]=useState(SPECIAL);
@@ -36,6 +36,10 @@ export default function DeliveryAddressPicker({accessToken,selected,onSelect,cur
  },[accessToken,refreshKey]);
 
  const matching=useMemo(()=>matchingRooms(rooms,query),[query,rooms]);
+ const siblings=useMemo(()=>!selected?[]:rooms.filter(room=>
+   buildingKey(room.building_address,room.room_name)===buildingKey(selected.building_address,selected.room_name)
+   &&room.id!==selected.id),[rooms,selected]);
+
 
  function choose(room){
   const siblingCount=sameBuildingCount(rooms,room);
@@ -61,9 +65,16 @@ export default function DeliveryAddressPicker({accessToken,selected,onSelect,cur
   {state==='loading'&&<p className="muted" role="status">배송 주소록을 확인하고 있습니다…</p>}
   {state==='error'&&<p className="address-error" role="alert">{message}</p>}
   {selected?<div className="directory-selected" role="status">
-    <div><strong>선택한 숙소</strong><span>{selected.room_name}</span></div>
+    <div><strong>선택한 숙소</strong><span>{selected.room_name||selected.display_address}</span></div>
     <p>{selected.building_address}</p>
-    {selected.sameBuildingCount>1&&<p className="directory-unit-warning">같은 건물에 {selected.sameBuildingCount}개 숙소가 있습니다. 층·호수·숙소명(예: 바람채·햇살채)을 다시 확인해 주세요.</p>}
+    {selected.sameBuildingCount>1&&<>
+    <p className="directory-unit-warning">같은 건물에 {selected.sameBuildingCount}개 숙소가 있습니다. 층·호수·숙소명(예: 바람채·햇살채)을 비교한 뒤 선택해 주세요.</p>
+    <div className="directory-sibling-options"><strong>같은 건물의 다른 숙소</strong>
+      {siblings.slice(0,20).map(other=><button type="button" key={other.id} onClick={()=>choose(other)}>
+        {other.room_name||other.display_address}
+      </button>)}
+    </div>
+   </>}
     <button type="button" onClick={()=>{onSelect(null);setQuery('')}}>다른 숙소 선택</button>
    </div>:query&&compact(query).length>=2?<div className="address-candidates directory-candidates">
      <strong>주소록 검색 결과 · {matching.length}개 표시</strong>
