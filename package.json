@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "vite build",
+    "build": "npm test && vite build",
     "preview": "vite preview --host",
     "test": "node --test tests/delivery-addresses.test.mjs"
   },
