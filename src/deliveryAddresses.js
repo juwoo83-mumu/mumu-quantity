@@ -47,7 +47,7 @@ export function matchingRooms(rooms,query){
 ,'i');
   value=value.replace(suffix,'').trim();
  }
- const unit=/(?:\\s|[,·#])+(?:(?:지하|b)\\s*\\d{1,4}\\s*(?:층|호)|\\d{1,4}\\s*(?:층|호)|\\d{1,2}\\s*f)\\s*$/i;
+ const unit=/(?:\s|[,·#])+(?:(?:지하|b)\s*\d{1,4}\s*(?:층|호)|\d{1,4}\s*(?:층|호)|\d{1,2}\s*f)\s*$/i;
  while(unit.test(value))value=value.replace(unit,'').trim();
  return compact(value);
 }
