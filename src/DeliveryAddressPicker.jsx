@@ -69,7 +69,7 @@ export default function DeliveryAddressPicker({accessToken,selected,onSelect,cur
      <strong>주소록 검색 결과 · {matching.length}개 표시</strong>
      {matching.length?matching.map(room=><button className="address-candidate" key={room.id}
         type="button" onClick={()=>choose(room)}>
-       <strong>{room.room_name||'숙소 이름 없음'}</strong><small>{room.building_address}</small>
+       <strong>{room.room_name||'숙소 이름 없음'}</strong><small>{room.display_address}</small>
       </button>):<p className="address-empty">등록된 주소가 없습니다. 배송관리에서 먼저 숙소를 등록해 주세요.</p>}
     </div>:null}
   {!selected&&currentAddress&&<p className="muted">현재 기록 주소: {currentAddress}</p>}
