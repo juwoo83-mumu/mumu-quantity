@@ -18,8 +18,18 @@ export function buildingKey(address,roomName=''){
  let value=String(address||'').normalize('NFKC').toLowerCase()
   .replace(/서울특별시|서울시/g,'서울').trim();
  const name=String(roomName||'').normalize('NFKC').toLowerCase().trim();
- if(/^[가-힣a-z]{2,12}$/.test(name)){
-  const suffix=new RegExp('[\\s,·#]+'+name+'\\s*
+ if(/^[가-힣a-z]{2,12}$/.test(name)&&value.endsWith(name)){
+  const start=value.length-name.length;
+  if(start>0&&/[\s,·#]/.test(value[start-1])){
+   value=value.slice(0,start).replace(/[\s,·#]+$/,'').trim();
+  }
+ }
+ const unit=/(?:\s|[,·#])+(?:(?:지하|b)\s*\d{1,4}\s*(?:층|호)|\d{1,4}\s*(?:층|호)|\d{1,2}\s*f)\s*$/i;
+ while(unit.test(value))value=value.replace(unit,'').trim();
+ return compact(value);
+}
+export const sameBuildingCount=(rooms,room)=>rooms.filter(item=>
+ buildingKey(item.building_address,item.room_name)===buildingKey(room.building_address,room.room_name)).length;
 export function specialFromInput(input,rooms){
  const alias=String(input||'').trim().toLocaleLowerCase('ko-KR');
  const special=SPECIAL.find(item=>item.alias===alias);
