@@ -1,20 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 
-// Visible even if the dispatch integration is temporarily unavailable.
-// Database validation still decides whether the entry can be saved.
-const SPECIAL=[
- ['1f','서울 용산구 이태원로16길 45','1F'],
- ['2f','서울 용산구 이태원로16길 45','2F'],
- ['3f','서울 용산구 이태원로16길 45','3F'],
- ['5f','서울 용산구 보광로59길 36','5F'],
- ['6f','서울 용산구 보광로59길 36','6F'],
- ['sk','SK','SK']
-].map(([alias,building_address,room_name])=>({
- id:'special:'+alias,source:'special',alias,building_address,room_name,
- display_address:alias==='sk'?'SK':building_address+' · '+room_name
-}));
-const compact=s=>String(s||'').normalize('NFKC').toLocaleLowerCase('ko-KR').replace(/[^가-힣a-z0-9]/g,'');
-const words=s=>String(s||'').normalize('NFKC').toLocaleLowerCase('ko-KR').split(/\s+/).map(compact).filter(Boolean);
+import {SPECIAL,compact,sameBuildingCount,specialFromInput,matchingRooms} from './deliveryAddresses.js';
 
 export default function DeliveryAddressPicker({accessToken,selected,onSelect,currentAddress}){
  const[rooms,setRooms]=useState(SPECIAL);
@@ -49,41 +35,18 @@ export default function DeliveryAddressPicker({accessToken,selected,onSelect,cur
   return()=>{cancelled=true;};
  },[accessToken,refreshKey]);
 
- const matching=useMemo(()=>{
-  const q=compact(query);
-  if(q.length<2)return [];
-  const tokens=words(query);
-  return rooms.map(room=>{
-   const label=compact(room.display_address);
-   const building=compact(room.building_address);
-   const title=compact(room.room_name);
-   let rank=0;
-   if(room.alias&&q===compact(room.alias))rank=2000;
-   else if(label===q||building===q)rank=1400;
-   else if(title===q)rank=1300;
-   else if(label.includes(q))rank=1100;
-   else if(building.includes(q))rank=950;
-   else if(tokens.length>1&&tokens.every(token=>label.includes(token)))rank=850;
-   else if(title.includes(q))rank=700;
-   return {room,rank};
-  }).filter(item=>item.rank>0).sort((a,b)=>b.rank-a.rank||
-    a.room.display_address.localeCompare(b.room.display_address,'ko')).slice(0,20).map(x=>x.room);
- },[query,rooms]);
+ const matching=useMemo(()=>matchingRooms(rooms,query),[query,rooms]);
 
  function choose(room){
-  const sameBuildingCount=rooms.filter(item=>compact(item.building_address)===compact(room.building_address)).length;
-  onSelect({...room,sameBuildingCount});
+  const siblingCount=sameBuildingCount(rooms,room);
+  onSelect({...room,sameBuildingCount:siblingCount});
   setQuery(room.alias||room.display_address);
  }
  function type(value){
   setQuery(value);
   onSelect(null);
-  const alias=String(value).trim().toLocaleLowerCase('ko-KR');
-  const special=SPECIAL.find(item=>item.alias===alias);
-  if(special){
-   const resolved=rooms.find(item=>item.id===special.id)||special;
-   choose(resolved);
-  }
+  const special=specialFromInput(value,rooms);
+  if(special)choose(special);
  }
  return <div className="delivery-address-picker">
   <div className="directory-topline">
