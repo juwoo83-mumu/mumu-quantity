@@ -124,8 +124,8 @@ begin
  end if;
  if TG_OP='INSERT' then
   select count(*) into sibling_count from public.delivery_address_directory d
-  where d.active=true and regexp_replace(lower(d.building_address),'[^가-힣a-z0-9]','','g')
-          =regexp_replace(lower(room.building_address),'[^가-힣a-z0-9]','','g');
+  where d.active=true and regexp_replace(replace(replace(lower(d.building_address),'서울특별시','서울'),'서울시','서울'),'[^가-힣a-z0-9]','','g')
+          =regexp_replace(replace(replace(lower(room.building_address),'서울특별시','서울'),'서울시','서울'),'[^가-힣a-z0-9]','','g');
   if sibling_count>1 and not new.delivery_room_confirmed then
     raise exception '동일 건물에 여러 숙소가 있습니다. 호실 재확인 후 등록해 주세요';
   end if;
