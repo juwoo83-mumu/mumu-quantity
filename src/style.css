@@ -179,3 +179,23 @@
 /* 수건 단독 작업 추가요금 */
 .billing-extra-fee{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 14px;margin-top:10px;background:var(--surface,#f7faf7);border:1px solid #dbe8de;border-radius:10px;font-size:14px}
 .billing-extra-fee strong{white-space:nowrap}
+
+
+/* Shipping-address directory (new registrations only). */
+.delivery-address-picker{display:flex;flex-direction:column;gap:12px;margin:12px 0 20px;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#f8fafc}
+.directory-topline{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.directory-topline button{font-size:13px}
+.delivery-address-picker input[type=search]{width:100%;max-width:100%;font-size:16px}
+.directory-candidates{max-height:340px;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+.directory-candidates .address-candidate{text-align:left;display:flex;flex-direction:column;gap:4px;width:100%;white-space:normal}
+.directory-candidates .address-candidate strong{font-size:15px}
+.directory-candidates .address-candidate small{font-size:12px;color:#475569}
+.directory-selected{border:2px solid #2563eb;border-radius:10px;background:#eff6ff;padding:12px}
+.directory-selected div{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.directory-selected strong{font-size:13px}
+.directory-selected span{font-size:20px;font-weight:750}
+.directory-selected p{margin:6px 0}
+.directory-unit-warning{font-weight:700;color:#9a3412}
+.directory-double-check{display:flex;gap:10px;align-items:flex-start;border:2px solid #d97706;border-radius:10px;padding:14px;margin:14px 0;background:#fffbeb}
+.directory-double-check input{width:22px;height:22px;min-width:22px;margin-top:2px}
+.directory-double-check span{font-size:14px;line-height:1.55}
