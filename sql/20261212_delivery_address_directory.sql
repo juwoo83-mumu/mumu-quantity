@@ -92,6 +92,138 @@ alter table public.entries add column if not exists delivery_address_id text
 alter table public.entries add column if not exists delivery_room_confirmed boolean not null default false;
 create index if not exists entries_delivery_address_idx on public.entries(delivery_address_id);
 
+-- Normalize building identity without treating units or room names as interchangeable.
+-- A single road address may contain 3층/4층, 401호/501호, or 바람채/햇살채.
+create or replace function public.delivery_building_key(p_address text,p_room_name text default '')
+returns text language plpgsql immutable security invoker set search_path='' as $fn$
+declare
+ v text:=lower(btrim(coalesce(p_address,'')));
+ title text:=lower(btrim(coalesce(p_room_name,'')));
+ previous text;
+begin
+ v:=replace(replace(v,'서울특별시','서울'),'서울시','서울');
+ if title ~ '^[가-힣a-z]{2,12}
+-- Existing historical rows are not touched; quantity-only edits keep their old address.
+create or replace function public.enforce_delivery_address_directory()
+returns trigger language plpgsql security invoker set search_path='' as $fn$
+declare room public.delivery_address_directory%rowtype;
+declare sibling_count integer;
+begin
+ if TG_OP='UPDATE' then
+  if new.address is not distinct from old.address and
+     new.delivery_address_id is not distinct from old.delivery_address_id then
+   return new;
+  end if;
+  if new.address is distinct from old.address and
+     new.delivery_address_id is not distinct from old.delivery_address_id then
+   select * into room from public.delivery_address_directory
+   where display_address=new.address and active=true
+   order by id limit 1;
+   if not found then raise exception '주소 변경 시 배송 주소록의 숙소를 선택해 주세요'; end if;
+   new.delivery_address_id=room.id;
+  end if;
+ end if;
+ if new.delivery_address_id is null then
+  raise exception '배송 주소록에 등록된 숙소를 선택해야 작업을 등록할 수 있습니다';
+ end if;
+ select * into room from public.delivery_address_directory
+ where id=new.delivery_address_id and active=true;
+ if not found then raise exception '배송 주소록에 없는 숙소는 등록할 수 없습니다'; end if;
+ if room.source='dispatch' and room.synced_at < now()-interval '30 minutes' then
+  raise exception '배송 주소록 동기화가 오래되었습니다. 주소록을 새로고침해 주세요';
+ end if;
+ if TG_OP='INSERT' then
+  select count(*) into sibling_count from public.delivery_address_directory d
+  where d.active=true and public.delivery_building_key(d.building_address,d.room_name)
+          =public.delivery_building_key(room.building_address,room.room_name);
+  if sibling_count>1 and not new.delivery_room_confirmed then
+    raise exception '동일 건물에 여러 숙소가 있습니다. 호실 재확인 후 등록해 주세요';
+  end if;
+ end if;
+ new.address=room.display_address;
+ return new;
+end;
+$fn$;
+revoke all on function public.enforce_delivery_address_directory() from public,anon,authenticated;
+drop trigger if exists validate_delivery_entry_insert on public.entries;
+create trigger validate_delivery_entry_insert before insert on public.entries
+for each row execute function public.enforce_delivery_address_directory();
+drop trigger if exists validate_delivery_entry_update on public.entries;
+create trigger validate_delivery_entry_update before update of address,delivery_address_id on public.entries
+for each row execute function public.enforce_delivery_address_directory();
+
+comment on table public.delivery_address_directory is 'Read-only mirrored delivery rooms plus explicit special aliases.';
+comment on column public.entries.delivery_address_id is 'Stable delivery room ID; historical entries may be NULL.';
+
+   and char_length(v)>char_length(title)
+   and right(v,char_length(title))=title
+   and substring(v from char_length(v)-char_length(title) for 1) ~ '[[:space:],·#]'
+ then
+   v:=rtrim(left(v,char_length(v)-char_length(title)),' ,·#');
+ end if;
+ loop
+  previous:=v;
+  v:=regexp_replace(v,'([[:space:],·#]+((지하|b)[[:space:]]*[0-9]{1,4}[[:space:]]*(층|호)|[0-9]{1,4}[[:space:]]*(층|호)|[0-9]{1,2}[[:space:]]*f))[[:space:]]*
+-- Existing historical rows are not touched; quantity-only edits keep their old address.
+create or replace function public.enforce_delivery_address_directory()
+returns trigger language plpgsql security invoker set search_path='' as $fn$
+declare room public.delivery_address_directory%rowtype;
+declare sibling_count integer;
+begin
+ if TG_OP='UPDATE' then
+  if new.address is not distinct from old.address and
+     new.delivery_address_id is not distinct from old.delivery_address_id then
+   return new;
+  end if;
+  if new.address is distinct from old.address and
+     new.delivery_address_id is not distinct from old.delivery_address_id then
+   select * into room from public.delivery_address_directory
+   where display_address=new.address and active=true
+   order by id limit 1;
+   if not found then raise exception '주소 변경 시 배송 주소록의 숙소를 선택해 주세요'; end if;
+   new.delivery_address_id=room.id;
+  end if;
+ end if;
+ if new.delivery_address_id is null then
+  raise exception '배송 주소록에 등록된 숙소를 선택해야 작업을 등록할 수 있습니다';
+ end if;
+ select * into room from public.delivery_address_directory
+ where id=new.delivery_address_id and active=true;
+ if not found then raise exception '배송 주소록에 없는 숙소는 등록할 수 없습니다'; end if;
+ if room.source='dispatch' and room.synced_at < now()-interval '30 minutes' then
+  raise exception '배송 주소록 동기화가 오래되었습니다. 주소록을 새로고침해 주세요';
+ end if;
+ if TG_OP='INSERT' then
+  select count(*) into sibling_count from public.delivery_address_directory d
+  where d.active=true and regexp_replace(replace(replace(lower(d.building_address),'서울특별시','서울'),'서울시','서울'),'[^가-힣a-z0-9]','','g')
+          =regexp_replace(replace(replace(lower(room.building_address),'서울특별시','서울'),'서울시','서울'),'[^가-힣a-z0-9]','','g');
+  if sibling_count>1 and not new.delivery_room_confirmed then
+    raise exception '동일 건물에 여러 숙소가 있습니다. 호실 재확인 후 등록해 주세요';
+  end if;
+ end if;
+ new.address=room.display_address;
+ return new;
+end;
+$fn$;
+revoke all on function public.enforce_delivery_address_directory() from public,anon,authenticated;
+drop trigger if exists validate_delivery_entry_insert on public.entries;
+create trigger validate_delivery_entry_insert before insert on public.entries
+for each row execute function public.enforce_delivery_address_directory();
+drop trigger if exists validate_delivery_entry_update on public.entries;
+create trigger validate_delivery_entry_update before update of address,delivery_address_id on public.entries
+for each row execute function public.enforce_delivery_address_directory();
+
+comment on table public.delivery_address_directory is 'Read-only mirrored delivery rooms plus explicit special aliases.';
+comment on column public.entries.delivery_address_id is 'Stable delivery room ID; historical entries may be NULL.';
+,'','i');
+  exit when v=previous;
+ end loop;
+ return regexp_replace(v,'[^가-힣a-z0-9]','','g');
+end;
+$fn$;
+revoke all on function public.delivery_building_key(text,text) from public,anon,authenticated;
+grant execute on function public.delivery_building_key(text,text) to authenticated;
+
 -- Enforce at the DB layer: browser-side validation cannot be bypassed with direct inserts.
 -- Existing historical rows are not touched; quantity-only edits keep their old address.
 create or replace function public.enforce_delivery_address_directory()
