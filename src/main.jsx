@@ -510,7 +510,7 @@ async function confirmNewEntry(){
  }
  registerInFlightRef.current=true;
  // Use the reviewed snapshot rather than the editable form to prevent mismatched submissions.
- const clean={...pendingEntry};
+ const clean={...pendingEntry,delivery_room_confirmed:selectedDeliveryRoom.sameBuildingCount>1?unitConfirmed:true};
  setBusy(true);setConfirmError('');
  try{
   // 최종 등록 시점에 서버 데이터를 다시 확인합니다. 새로고침하지 않아도 자정/로그인 상태를 반영합니다.
