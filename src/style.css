@@ -199,3 +199,9 @@
 .directory-double-check{display:flex;gap:10px;align-items:flex-start;border:2px solid #d97706;border-radius:10px;padding:14px;margin:14px 0;background:#fffbeb}
 .directory-double-check input{width:22px;height:22px;min-width:22px;margin-top:2px}
 .directory-double-check span{font-size:14px;line-height:1.55}
+
+
+.directory-sibling-options{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.directory-sibling-options>strong{width:100%;font-size:13px;color:#7c2d12}
+.directory-sibling-options button{padding:8px 12px;border:1px solid #d97706;border-radius:8px;background:#fff;font-weight:700}
+.directory-sibling-options button:hover,.directory-sibling-options button:focus-visible{background:#fef3c7;outline:2px solid #d97706}
