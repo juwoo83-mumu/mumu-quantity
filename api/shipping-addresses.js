@@ -48,13 +48,17 @@ export default async function handler(req,res){
     const id=String(r?.id??'').trim();
     const address=String(r?.address??'').trim();
     const name=String(r?.name??'').trim();
-    if(!id||!name||address.length>500||name.length>300||ids.has(id))
+    const host_id=String(r?.host_id??'').trim();
+    const host_name=String(r?.host_name??'').trim();
+    if(!id||!name||!host_id||address.length>500||name.length>300||host_id.length>250||host_name.length>300||ids.has(id))
      throw new Error('배송 주소록 숙소 정보가 누락되거나 중복되었습니다.');
     ids.add(id);
-    return {id,address,name,active:r.active===true};
+    return {id,address,name,host_id,host_name,active:r.active===true};
    });
    const {error:syncError}=await admin.rpc('sync_delivery_address_directory',{p_rooms:rooms});
    if(syncError)throw new Error('배송 주소록 동기화 실패: '+syncError.message);
+   const {error:hostSyncError}=await admin.rpc('sync_settlement_host_map',{p_rooms:rooms});
+   if(hostSyncError)throw new Error('호스트 연결 정보 동기화에 실패했습니다.');
   }
   const {data:directory,error:listError}=await admin.from('delivery_address_directory')
    .select('id,source,alias,building_address,room_name,display_address')
