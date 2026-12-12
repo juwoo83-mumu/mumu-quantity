@@ -258,3 +258,25 @@
 .settlement-transaction-list>div span{font-size:12px}
 .settlement-transaction-list>div small{grid-column:1/-1;font-size:11px;color:#64748b}
 @media(max-width:760px){.settlement-layout{grid-template-columns:1fr}.settlement-summary{grid-template-columns:1fr 1fr}.settlement-summary>div:last-child{grid-column:1/-1}.settlement-room-list{max-height:280px}.settlement-rooms,.settlement-detail{padding:12px}}
+
+/* Owner dashboard: persisted Airbnb settlement revenue (read-only reporting). */
+.settlement-revenue-dashboard{margin-top:14px}
+.settlement-revenue-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.settlement-revenue-heading h2{margin:0 0 7px}
+.settlement-revenue-heading p{margin:0;max-width:720px;line-height:1.5}
+.settlement-revenue-heading button{flex-shrink:0;font-size:13px}
+.settlement-revenue-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0 10px}
+.settlement-revenue-metrics>div{display:flex;flex-direction:column;gap:7px;padding:14px;border:1px solid #dbe4ed;border-radius:10px;background:#f8fbff;min-width:0}
+.settlement-revenue-metrics span{font-size:12px;color:#516173}
+.settlement-revenue-metrics strong{font-size:clamp(16px,1.8vw,23px);white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.settlement-revenue-note{color:#64748b;font-size:12px;line-height:1.5}
+.settlement-revenue-dashboard h3{font-size:16px;margin:22px 0 10px}
+.settlement-revenue-history table{width:100%}
+.settlement-revenue-history td,.settlement-revenue-history th{white-space:nowrap}
+.settlement-revenue-history td.settlement-revenue-money{font-weight:700;font-variant-numeric:tabular-nums}
+.settlement-revenue-bar-cell{width:26%;min-width:90px}
+.settlement-revenue-bar-track{height:9px;background:#edf2f7;border-radius:99px;overflow:hidden}
+.settlement-revenue-bar{height:100%;background:#9bc9ef;border-radius:99px}
+.settlement-revenue-bar.is-negative{background:#ecb2b2}
+.settlement-revenue-error{border:1px solid #d68d8d;background:#fff5f5;border-radius:9px;padding:10px;color:#991b1b}
+@media(max-width:760px){.settlement-revenue-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.settlement-revenue-heading button{width:100%}.settlement-revenue-bar-cell{min-width:76px}}
