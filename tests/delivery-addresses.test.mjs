@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SPECIAL,specialFromInput,matchingRooms,sameBuildingCount,buildingKey} from '../src/deliveryAddresses.js';
+import {SPECIAL,specialFromInput,matchingRooms,sameBuildingCount,buildingKey,roomConfirmation} from '../src/deliveryAddresses.js';
 
 test('all six short aliases select the intended exact floor or virtual address',()=>{
  const expected={
@@ -12,7 +12,8 @@ test('all six short aliases select the intended exact floor or virtual address',
  for(const [alias,ending] of Object.entries(expected)){
   const room=specialFromInput(alias.toUpperCase(),SPECIAL);
   assert.equal(room.id,'special:'+alias);
-  assert.ok(room.display_address.endsWith(ending),alias);
+  assert.equal(room.display_address,alias,'quantity stores alias only');
+  assert.ok((room.building_address+' · '+room.room_name).endsWith(ending),alias);
  }
  assert.equal(specialFromInput('4f',SPECIAL),null);
 });
@@ -64,4 +65,23 @@ test('named 숙소 바람채 햇살채 are distinct and still grouped by buildin
  assert.equal(sameBuildingCount(rooms,rooms[0]),2);
  assert.equal(matchingRooms(rooms,'햇살채')[0].id,'dispatch:sun');
  assert.notEqual(buildingKey(rooms[0].building_address,rooms[0].room_name),buildingKey(rooms[2].building_address,rooms[2].room_name));
+});
+
+test('duplicate aliases on different streets keep distinct IDs and demand recheck',()=>{
+ const rooms=[
+  {id:'dispatch:a',room_name:'바람채',display_address:'바람채',building_address:'서울 마포구 성미산로 25'},
+  {id:'dispatch:b',room_name:'바람채',display_address:'바람채',building_address:'서울 용산구 보광로59길 36'}
+ ];
+ const matches=matchingRooms(rooms,'바람채');
+ assert.equal(matches.length,2);
+ assert.notEqual(matches[0].id,matches[1].id);
+ assert.equal(roomConfirmation(rooms,rooms[0]).needsDoubleCheck,true);
+ assert.equal(roomConfirmation(rooms,rooms[0]).sameBuildingCount,1);
+ assert.equal(roomConfirmation(rooms,rooms[0]).duplicateAliases.length,1);
+});
+test('alias without physical delivery address remains selectable with explicit recheck',()=>{
+ const room={id:'dispatch:alias-only',room_name:'햇살채',display_address:'햇살채',building_address:''};
+ assert.equal(matchingRooms([room],'햇살채')[0].id,room.id);
+ assert.equal(roomConfirmation([room],room).hasNoAddress,true);
+ assert.equal(roomConfirmation([room],room).needsDoubleCheck,true);
 });
