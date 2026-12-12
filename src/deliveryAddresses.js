@@ -8,7 +8,7 @@ export const SPECIAL=[
  ['sk','SK','SK']
 ].map(([alias,building_address,room_name])=>({
  id:'special:'+alias,source:'special',alias,building_address,room_name,
- display_address:alias==='sk'?'SK':building_address+' · '+room_name
+ display_address:alias
 }));
 export const compact=s=>String(s||'').normalize('NFKC').toLocaleLowerCase('ko-KR').replace(/[^가-힣a-z0-9]/g,'');
 const words=s=>String(s||'').normalize('NFKC').toLocaleLowerCase('ko-KR').split(/\s+/).map(compact).filter(Boolean);
@@ -27,8 +27,21 @@ export function buildingKey(address,roomName=''){
  while(unit.test(value))value=value.replace(unit,'').trim();
  return compact(value);
 }
-export const sameBuildingCount=(rooms,room)=>rooms.filter(item=>
- buildingKey(item.building_address,item.room_name)===buildingKey(room.building_address,room.room_name)).length;
+export const sameBuildingCount=(rooms,room)=>{
+ const key=buildingKey(room.building_address,room.room_name);
+ return key?rooms.filter(item=>buildingKey(item.building_address,item.room_name)===key).length:1;
+};
+// Short aliases can repeat across different buildings: preserve exact room IDs
+// and demand a second check for repeated aliases or missing physical addresses.
+export function roomConfirmation(rooms,room){
+ const key=buildingKey(room.building_address,room.room_name);
+ const siblings=key?rooms.filter(item=>item.id!==room.id&&buildingKey(item.building_address,item.room_name)===key):[];
+ const label=compact(room.room_name||room.display_address);
+ const duplicateAliases=rooms.filter(item=>item.id!==room.id&&label&&compact(item.room_name||item.display_address)===label);
+ const hasNoAddress=!String(room.building_address||'').trim();
+ return {siblings,duplicateAliases,hasNoAddress,needsDoubleCheck:siblings.length>0||duplicateAliases.length>0||hasNoAddress,
+   sameBuildingCount:siblings.length+1};
+}
 export function specialFromInput(input,rooms){
  const alias=String(input||'').trim().toLocaleLowerCase('ko-KR');
  const special=SPECIAL.find(item=>item.alias===alias);
