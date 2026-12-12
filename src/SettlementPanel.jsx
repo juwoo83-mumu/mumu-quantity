@@ -8,6 +8,7 @@ import {todayKST,isoDaysBefore,isoDaysAfter} from './settlementDates.js';
 import {loadLegacyRows,loadLinkedWorkRows,loadChargeWorkLocks,loadPriorCompleted,loadWorkByIds} from './settlementWorkRepository.js';
 import {useActualTodayEntries,useSettlementWorkSearch} from './useSettlementWorkFeeds.js';
 import {useSettlementRoomWork} from './useSettlementRoomWork.js';
+import {settlementSelectableEntries} from './settlementSelectableEntries.js';
 import {ActualTodayWorkSection,HistoricalWorkSearchSection} from './SettlementWorkSections.jsx';
 import {workSelectionStatus} from './settlementWorkSelection.js';
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
@@ -133,12 +134,11 @@ export default function SettlementPanel({db,session}){
   const selectedDirect=directPickedWorks.filter(row=>chosenEntryIds.includes(row.id)
    &&(row.delivery_address_id===selectedRoomId
     ||uniqueLegacyRoomForEntry(row,rooms)?.id===selectedRoomId));
-  const completed=new Set([...billedEntries,...completedWorkIds,...selectedRoomWork.completedEntryIds]);
-  return [...new Map([...entries,...selectedRoomWork.rows,...suggestedEntries,...foundEntries,...selectedHistorical,...selectedDirect]
-   .map(row=>[row.id,row])).values()]
-   .filter(row=>!completed.has(row.id))
-   .sort((a,b)=>b.created_at.localeCompare(a.created_at))
-   .slice(0,120);
+  return settlementSelectableEntries({
+   entries,serverRoomEntries:selectedRoomWork.rows,suggestedEntries,foundEntries,
+   selectedHistorical,selectedDirect,billedEntries,completedWorkIds,
+   serverCompletedIds:selectedRoomWork.completedEntryIds
+  });
  },[entries,selectedRoomWork.rows,selectedRoomWork.completedEntryIds,
    suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries,
    completedWorkIds,selectedRoomId,rooms,directPickedWorks]);
