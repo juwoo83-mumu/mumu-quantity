@@ -364,7 +364,7 @@ export default function SettlementPanel({db,session}){
      <h3>{selected.room_name}</h3>
      <p className="muted">{host?.host_name||'호스트 연결 확인 필요'} · {selected.building_address||'배송 주소 미등록'} · 숙소 ID {selected.id.slice(-8)}</p>
      {!targetRoomIds.has(selected.id)&&<p className="settlement-warning" role="status">선택한 {day} 배송리스트에 포함되지 않은 숙소입니다. 등록된 작업내역은 조회할 수 있지만 청구는 확정할 수 없습니다. 날짜 또는 배송관리 숙소별칭을 확인해 주세요.</p>}
-     {similarLinkedCount>0&&<p className="settlement-warning" role="status">이 주소·호실과 유사한 다른 숙소 ID({similarRoomIds.map(other=>other.room_name).join(', ')})에 당일 작업내역 {similarLinkedCount}건이 등록돼 있습니다. 두 숙소 ID가 다르므로 자동 합산·청구하지 않습니다. 수량관리와 배송리스트의 숙소 연결을 확인해 주세요.</p>
+     {similarLinkedCount>0&&<p className="settlement-warning" role="status">이 주소·호실과 유사한 다른 숙소 ID({similarRoomIds.map(other=>other.room_name).join(', ')})에 당일 작업내역 {similarLinkedCount}건이 등록돼 있습니다. 두 숙소 ID가 다르므로 자동 합산·청구하지 않습니다. 수량관리와 배송리스트의 숙소 연결을 확인해 주세요.</p>}
      <div className="settlement-field">
       <label>잔액 관리 단위
        <select value={separate||!host?.host_id?'room':'host'} disabled={busy||!host?.host_id} onChange={e=>setScope(e.target.value==='room')}>
