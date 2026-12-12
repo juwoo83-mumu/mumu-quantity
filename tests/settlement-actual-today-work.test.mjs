@@ -34,12 +34,16 @@ test('blank address entries still match stable lodging labels when old address d
  assert.equal(filterActuallyRegisteredToday(work,rooms,'종로 244-1 3층').length,0);
 });
 
-test('actual feed is fetched separately from selected delivery date and history RPC, reporting failures',()=>{
- const src=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
- const start=src.indexOf('const readActualToday=async()=>');
- const end=src.indexOf('const timer=window.setInterval(',start);
+const owner=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
+const hooks=readFileSync(new URL('../src/useSettlementWorkFeeds.js',import.meta.url),'utf8');
+const sections=readFileSync(new URL('../src/SettlementWorkSections.jsx',import.meta.url),'utf8');
+const selection=readFileSync(new URL('../src/settlementWorkSelection.js',import.meta.url),'utf8');
+
+test('actual feed is independent of selected delivery date and historical RPC',()=>{
+ const start=hooks.indexOf('const readActualToday=async()=>');
+ const end=hooks.indexOf('const timer=window.setInterval(',start);
  assert.ok(start>=0&&end>start);
- const fetch=src.slice(start,end);
+ const fetch=hooks.slice(start,end);
  assert.match(fetch,/const today=todayKST\(\)/);
  assert.match(fetch,/db\.from\('entries'\)/);
  assert.match(fetch,/\.gte\('created_at',today\+'T00:00:00\+09:00'\)/);
@@ -50,29 +54,28 @@ test('actual feed is fetched separately from selected delivery date and history 
  assert.doesNotMatch(fetch,/p_query:query|settlement_search_work_entries|settlement_delivery_targets|\.eq\('delivery_date',day\)/);
 });
 
-test('today entries show above old-address search and selected-day settlement queue',()=>{
- const src=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
- const anchor=src.indexOf('className="settlement-primary-search"');
- const today=src.indexOf('aria-label="오늘 실제 수량등록 작업내역"');
- const historical=src.indexOf('aria-label="옛 작업주소 직접검색 결과"');
- const queue=src.indexOf('aria-label="선택 배송일에 정산할 미정산 작업 후보"');
- assert.ok(anchor>0&&today>anchor&&historical>today&&queue>historical);
- assert.match(src,/오늘 수량등록 작업내역/);
- assert.match(src,/등록 수량: 이불커버 \{entry\.duvet\}개/);
- assert.match(src,/이 작업을 \{day\} 배송 정산에 선택/);
- assert.match(src,/이 숙소는 해당 배송일 청구 확정됨/);
- assert.match(src,/actualTodayError&&<p className="settlement-error" role="alert">/);
- assert.match(src,/setShowAllActualToday\(v=>!v\)/);
+test('today work component renders above historical search and settlement queue',()=>{
+ const intro=owner.indexOf('className="settlement-primary-search"');
+ const today=owner.indexOf('<ActualTodayWorkSection');
+ const historical=owner.indexOf('<HistoricalWorkSearchSection');
+ const queue=owner.indexOf('aria-label="선택 배송일에 정산할 미정산 작업 후보"');
+ assert.ok(intro>0&&today>intro&&historical>today&&queue>historical);
+ assert.match(sections,/aria-label="오늘 실제 수량등록 작업내역"/);
+ assert.match(sections,/오늘 수량등록 작업내역/);
+ assert.match(sections,/등록 수량: 이불커버 \{entry\.duvet\}개/);
+ assert.match(sections,/이 작업을 '\+day\+' 배송 정산에 선택/);
+ assert.match(sections,/actualTodayError&&<p className="settlement-error" role="alert">/);
+ assert.match(owner,/setShowAllActualToday\(v=>!v\)/);
 });
 
-test('today registration read-only until user explicitly selects an entry and confirms charge',()=>{
- const src=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
- const start=src.indexOf('const readActualToday=async()=>');
- const end=src.indexOf('const timer=window.setInterval(',start);
- const fetch=src.slice(start,end);
- assert.doesNotMatch(fetch,/db\.rpc|\.insert\(|\.update\(|\.delete\(|settlement_confirm_charge/);
- assert.match(src,/targetRoomIds\.has\(room\.id\)/);
- assert.match(src,/const completed=completedWorkIdSet\.has\(entry\.id\)/);
- assert.match(src,/selectFromAddressSearch\(entry,room\)/);
- assert.match(src,/if\(!targetRoomIds\.has\(room\.id\)\)/);
+test('today registration fetch is read-only and uses shared explicit work-selection guard',()=>{
+ const start=hooks.indexOf('const readActualToday=async()=>');
+ const end=hooks.indexOf('const timer=window.setInterval(',start);
+ assert.doesNotMatch(hooks.slice(start,end),/db\.rpc|\.insert\(|\.update\(|\.delete\(|settlement_confirm_charge/);
+ assert.match(selection,/targetRoomIds\.has\(room\.id\)/);
+ assert.match(selection,/completedWorkIdSet\.has\(entry\.id\)/);
+ assert.match(selection,/isWorkWithinSettlementWindow\(entry,day\)/);
+ assert.match(owner,/workSelectionStatus\(entry,room,workSelectionContext\)/);
+ assert.match(sections,/onSelect\(entry,room\)/);
+ assert.match(owner,/function selectFromAddressSearch\(entry,room\)/);
 });
