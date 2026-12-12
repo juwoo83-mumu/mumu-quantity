@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 
-import {SPECIAL,compact,buildingKey,sameBuildingCount,specialFromInput,matchingRooms} from './deliveryAddresses.js';
+import {SPECIAL,compact,roomConfirmation,specialFromInput,matchingRooms} from './deliveryAddresses.js';
 
 export default function DeliveryAddressPicker({accessToken,selected,onSelect,currentAddress}){
  const[rooms,setRooms]=useState(SPECIAL);
@@ -36,14 +36,11 @@ export default function DeliveryAddressPicker({accessToken,selected,onSelect,cur
  },[accessToken,refreshKey]);
 
  const matching=useMemo(()=>matchingRooms(rooms,query),[query,rooms]);
- const siblings=useMemo(()=>!selected?[]:rooms.filter(room=>
-   buildingKey(room.building_address,room.room_name)===buildingKey(selected.building_address,selected.room_name)
-   &&room.id!==selected.id),[rooms,selected]);
+ const confirmation=useMemo(()=>selected?roomConfirmation(rooms,selected):null,[selected,rooms]);
 
 
  function choose(room){
-  const siblingCount=sameBuildingCount(rooms,room);
-  onSelect({...room,sameBuildingCount:siblingCount});
+  onSelect({...room,...roomConfirmation(rooms,room)});
   setQuery(room.alias||room.display_address);
  }
  function type(value){
@@ -57,7 +54,7 @@ export default function DeliveryAddressPicker({accessToken,selected,onSelect,cur
    <strong>배송관리 숙소 주소록</strong>
    <button type="button" onClick={()=>setRefreshKey(value=>value+1)}>주소록 새로고침</button>
   </div>
-  <p className="muted">배송관리에 등록된 숙소를 검색해 선택하세요. 직접 입력한 주소는 등록할 수 없습니다. 예외: 1f, 2f, 3f, 5f, 6f, sk.</p>
+  <p className="muted">배송관리 숙소별칭을 검색해 선택하세요. 기록에는 별칭만 저장합니다. 동일 별칭은 배송 주소로 구분합니다. 예외: 1f, 2f, 3f, 5f, 6f, sk.</p>
   <label>숙소 주소·층·호수·숙소명 검색
    <input type="search" autoComplete="off" value={query}
     onChange={event=>type(event.target.value)} placeholder="예: 성미산로, 3층, 501호, 바람채, 5f, sk"/>
@@ -65,22 +62,32 @@ export default function DeliveryAddressPicker({accessToken,selected,onSelect,cur
   {state==='loading'&&<p className="muted" role="status">배송 주소록을 확인하고 있습니다…</p>}
   {state==='error'&&<p className="address-error" role="alert">{message}</p>}
   {selected?<div className="directory-selected" role="status">
-    <div><strong>선택한 숙소</strong><span>{selected.room_name||selected.display_address}</span></div>
-    <p>{selected.building_address}</p>
-    {selected.sameBuildingCount>1&&<>
-    <p className="directory-unit-warning">같은 건물에 {selected.sameBuildingCount}개 숙소가 있습니다. 층·호수·숙소명(예: 바람채·햇살채)을 비교한 뒤 선택해 주세요.</p>
-    <div className="directory-sibling-options"><strong>같은 건물의 다른 숙소</strong>
-      {siblings.slice(0,20).map(other=><button type="button" key={other.id} onClick={()=>choose(other)}>
+    <div><strong>숙소별칭</strong><span>{selected.room_name||selected.display_address}</span></div>
+    <p>{selected.building_address||'배송 주소 미등록 (별칭으로만 관리)'}</p>
+    {confirmation?.needsDoubleCheck&&<>
+    <p className="directory-unit-warning">{confirmation?.siblings?.length>0
+      ?'같은 건물에 여러 숙소가 있습니다. 층·호수·숙소명을 확인하세요.'
+      :confirmation?.duplicateAliases?.length>0
+       ?'동일한 숙소별칭을 사용하는 다른 숙소가 있습니다. 배송 주소를 비교하세요.'
+       :'배송 주소가 없는 숙소입니다. 숙소별칭이 맞는지 재확인하세요.'}</p>
+    {confirmation?.siblings?.length>0&&<div className="directory-sibling-options"><strong>같은 건물의 다른 숙소</strong>
+      {confirmation.siblings.slice(0,20).map(other=><button type="button" key={other.id} onClick={()=>choose(other)}>
         {other.room_name||other.display_address}
       </button>)}
-    </div>
+    </div>}
+    {confirmation?.duplicateAliases?.length>0&&<div className="directory-sibling-options"><strong>같은 별칭의 다른 숙소</strong>
+      {confirmation.duplicateAliases.slice(0,20).map(other=><button type="button" key={other.id} onClick={()=>choose(other)}>
+        {(other.room_name||other.display_address)+' · '+(other.building_address||'주소 미등록')+' · ID '+other.id.slice(-6)}
+      </button>)}
+    </div>}
    </>}
     <button type="button" onClick={()=>{onSelect(null);setQuery('')}}>다른 숙소 선택</button>
    </div>:query&&compact(query).length>=2?<div className="address-candidates directory-candidates">
      <strong>주소록 검색 결과 · {matching.length}개 표시</strong>
      {matching.length?matching.map(room=><button className="address-candidate" key={room.id}
         type="button" onClick={()=>choose(room)}>
-       <strong>{room.room_name||'숙소 이름 없음'}</strong><small>{room.display_address}</small>
+       <strong>{room.room_name||'숙소별칭 없음'}</strong>
+        <small>{room.building_address||'배송 주소 미등록'} · 숙소ID {room.id.slice(-6)}</small>
       </button>):<p className="address-empty">등록된 주소가 없습니다. 배송관리에서 먼저 숙소를 등록해 주세요.</p>}
     </div>:null}
   {!selected&&currentAddress&&<p className="muted">현재 기록 주소: {currentAddress}</p>}
