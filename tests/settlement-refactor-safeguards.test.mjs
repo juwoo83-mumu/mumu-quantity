@@ -68,10 +68,10 @@ test('dedicated modules preserve separate KST feed and prior-day work API contra
  assert.match(hooks,/export function useActualTodayEntries\(/);
  assert.match(hooks,/export function useSettlementWorkSearch\(/);
  assert.match(hooks,/db\.rpc\('settlement_search_work_entries'/);
- assert.match(hooks,/const today=todayKST\(\)/);
+ assert.match(hooks,/\/api\/settlement-work-by-day\?date=/);
  assert.match(repo,/export async function loadLegacyRows\(/);
  assert.match(repo,/export async function loadLinkedWorkRows\(/);
  assert.match(repo,/export async function loadPriorCompleted\(/);
- assert.match(panel,/useActualTodayEntries\(db,session\?\.access_token,refresh\)/);
+ assert.match(panel,/useActualTodayEntries\(db,session\?\.access_token,refresh,workDate\)/);
  assert.match(panel,/useSettlementWorkSearch\(db,session\?\.access_token,refresh,query\)/);
 });
