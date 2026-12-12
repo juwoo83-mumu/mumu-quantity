@@ -11,10 +11,45 @@ create index if not exists settlement_targets_by_day on public.settlement_delive
 alter table public.settlement_delivery_targets enable row level security;
 revoke all on public.settlement_delivery_targets from public,anon,authenticated;
 grant select on public.settlement_delivery_targets to authenticated;
-grant select,insert,update on public.settlement_delivery_targets to service_role;
+grant select,insert,update,delete on public.settlement_delivery_targets to service_role;
 drop policy if exists owner_read_settlement_delivery_targets on public.settlement_delivery_targets;
 create policy owner_read_settlement_delivery_targets on public.settlement_delivery_targets
  for select to authenticated using ((select public.is_owner()));
+-- Synchronize current delivery list transactionally, without touching invoices.
+-- Preserve already charged rooms to keep invoice review available.
+create or replace function public.sync_settlement_delivery_targets(
+ p_day date,p_room_ids text[],p_source text default 'today-list'
+)
+returns integer language plpgsql security invoker set search_path='' as $fn$
+declare affected integer;
+begin
+ if p_day is null or p_day>(now() at time zone 'Asia/Seoul')::date or
+    p_day<(now() at time zone 'Asia/Seoul')::date-30
+ then raise exception '정산 배송리스트 날짜가 유효하지 않습니다';end if;
+ if p_room_ids is null or cardinality(p_room_ids)>5000
+ then raise exception '정산 배송리스트 건수를 확인해 주세요';end if;
+ if exists(select 1 from unnest(p_room_ids) as x
+      where x is null or length(btrim(x))<2)
+ then raise exception '숙소 ID를 확인해 주세요';end if;
+ if exists(select 1 from unnest(p_room_ids) as x
+       where not exists(select 1 from public.delivery_address_directory d where d.id=x))
+ then raise exception '수량관리 주소록에 없는 배송 숙소 ID가 있습니다';end if;
+ delete from public.settlement_delivery_targets t where t.delivery_date=p_day
+   and not (t.room_id=any(p_room_ids))
+   and not exists(select 1 from public.settlement_ledger l
+       where l.delivery_date=p_day and l.source_room_id=t.room_id and l.entry_type='charge');
+ insert into public.settlement_delivery_targets(delivery_date,room_id,source,synced_at)
+ select p_day,x,left(coalesce(p_source,'today-list'),40),now()
+ from (select distinct unnest(p_room_ids) as x) ids
+ on conflict(delivery_date,room_id)
+ do update set source=excluded.source,synced_at=excluded.synced_at;
+ get diagnostics affected=row_count;
+ return affected;
+end;
+$fn$;
+revoke all on function public.sync_settlement_delivery_targets(date,text[],text) from public,anon,authenticated;
+grant execute on function public.sync_settlement_delivery_targets(date,text[],text) to service_role;
+
 create or replace function public.settlement_confirm_charge(
  p_room_id text,p_day date,p_entry_ids uuid[] default '{}'::uuid[],
  p_duvet integer default 0,p_small integer default 0,p_large integer default 0,p_note text default ''
