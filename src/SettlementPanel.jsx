@@ -5,6 +5,7 @@ import {krw,settlementCharge,settlementCopyText,revenueFromLedger} from './settl
 const emptyCounts=()=>({duvet:'',small:'',large:''});
 const categories={unclassified:'미분류 · 실매출에서 제외',airbnb:'에어비앤비 매출',sk:'SK 제외',personal:'개인고객 제외',other:'기타 제외'};
 const isoDaysBefore=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10)};
+const isoDaysAfter=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
 
 export default function SettlementPanel({db,session}){
  const[day,setDay]=useState(todayKST);
@@ -105,7 +106,7 @@ export default function SettlementPanel({db,session}){
    db.from('entries').select('id,address,duvet,small,large,created_at')
      .eq('delivery_address_id',selectedRoomId)
      .gte('created_at',isoDaysBefore(day,9)+'T00:00:00+09:00')
-     .lte('created_at',day+'T23:59:59+09:00')
+     .lte('created_at',isoDaysAfter(day,3)+'T23:59:59+09:00')
      .order('created_at',{ascending:false}).limit(120),
    db.from('settlement_ledger').select('*').eq('account_key',accountKey)
      .order('created_at',{ascending:false}).limit(100),
