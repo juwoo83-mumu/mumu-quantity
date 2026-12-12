@@ -62,7 +62,7 @@ test('work date lookup separates selected registration date from delivery billin
  assert.match(panel,/value=\{day\}/);
  assert.match(hooks,/\/api\/settlement-work-by-day\?date=/);
  assert.match(hooks,/encodeURIComponent\(workDate\)/);
- assert.match(hooks,/payload\.date!==workDate/);
+ assert.match(hooks,/payload\?\.date!==workDate/);
  assert.match(hooks,/setActualTodayEntries\(payload\.entries\)/);
 });
 
