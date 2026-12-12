@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {coverPrice,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady} from '../src/settlementMath.js';
+import {coverPrice,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount} from '../src/settlementMath.js';
 
 test('cover unit billing follows existing owner work-entry rules',()=>{
  for(const [qty,price] of [[0,0],[1,12000],[2,15000],[3,18000],[4,22000],[5,25000],[6,29000]])
@@ -40,4 +40,28 @@ test('same-day charges open at 13:00 KST, independently of delivery completion',
  assert.equal(settlementReady('2026-12-12',at1300),true);
  assert.equal(settlementReady('2026-12-11',at1259),true);
  assert.equal(settlementReady('2026-12-13',at1300),false);
+});
+
+test('settlement first render safely computes empty quantity inputs',()=>{
+ assert.deepEqual(['','',''].map(countValue),[0,0,0]);
+ assert.equal(settlementCharge({duvet:countValue(''),small:countValue(''),large:countValue('')}),0);
+ assert.equal(countValue('2'),2);
+ assert.equal(countValue('-1'),0);
+ assert.equal(countValue('foo'),0);
+});
+test('initial balance, top-up and adjustment can parse valid signed KRW amounts',()=>{
+ assert.equal(amount('100000'),100000);
+ assert.equal(amount('-15000'),-15000);
+ assert.equal(amount('1,000'),1000);
+ assert.equal(amount(''),null);
+ assert.equal(amount('1.5'),null);
+ assert.equal(amount('Infinity'),null);
+ assert.equal(amount('9007199254740992'),null);
+});
+test('settlement panel imports both numeric helpers it calls while rendering and posting',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
+ const match=source.match(/import\s*\{([^}]+)\}\s*from\s*['"]\.\/settlementMath\.js['"]/);
+ assert.ok(match,'SettlementPanel must import settlementMath helpers');
+ for(const name of ['countValue','amount'])assert.ok(match[1].split(',').map(x=>x.trim()).includes(name),name+' must be imported');
 });
