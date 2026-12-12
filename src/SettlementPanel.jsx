@@ -142,8 +142,7 @@ export default function SettlementPanel({db,session}){
  const current=accounts.find(row=>row.account_key===accountKey);
  const hasHostMapping=selected?.source==='special'||!!host?.host_id||!!linkForSelected;
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
- const dailyRoomIds=new Set(dailyEntries.map(entry=>entry.delivery_address_id).filter(Boolean));
- const targetRoomIds=new Set(deliveryTargetIds);
+  const targetRoomIds=new Set(deliveryTargetIds);
  const legacyCandidateCounts=useMemo(()=>uniqueHistoricalRoomCandidates(
   rooms,recentUnlinked,completedWorkIds
  ),[rooms,recentUnlinked,completedWorkIds]);
@@ -187,7 +186,7 @@ export default function SettlementPanel({db,session}){
  const searchResults=useMemo(()=>matchingSettlementRooms(rooms,hostMap,deliveryTargetIds,query,dayLedger),
   [rooms,query,deliveryTargetIds,hostMap,dayLedger]);
  const similarRoomIds=useMemo(()=>possiblyDuplicateRoomIds(selected,rooms),[selectedRoomId,rooms]);
- const similarLinkedCount=dailyEntries.filter(row=>similarRoomIds.some(other=>other.id===row.delivery_address_id)).length;
+ const similarLinkedCount=pendingLinkedWork.filter(row=>!completedWorkIdSet.has(row.id)&&similarRoomIds.some(other=>other.id===row.delivery_address_id)).length;
  const selectedPaidBalance=current?.balance===null||current?.balance===undefined?null:Number(current.balance);
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
  const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&!billed&&estimated>0&&!waitingForOne&&extraValid&&(extraAmount===0||extraReason.trim().length>=2);
@@ -251,7 +250,7 @@ export default function SettlementPanel({db,session}){
    ])]);
    setWorkReadAt(Date.now());
    lastWorkPollRef.current=Date.now();
-  }catch(e){setError(e.message||'정산 목록을 불러오지 못했습니다');setDailyEntries([]);setRecentUnlinked([]);}
+  }catch(e){setError(e.message||'정산 목록을 불러오지 못했습니다');setDailyEntries([]);setRecentUnlinked([]);setPendingLinkedWork([]);setCompletedWorkIds([]);}
   finally{setLoading(false);}
  }
  useEffect(()=>{if(session?.access_token)load();},[day,refresh,session?.access_token]);
@@ -555,7 +554,7 @@ export default function SettlementPanel({db,session}){
   </section>
   {mismatchedTodayWork.length>0&&<section className="settlement-unmatched-work" aria-label="정산 배송리스트와 연결되지 않은 작업">
    <div className="settlement-unmatched-heading">
-    <h3>{day} 배송리스트와 연결되지 않은 오늘 작업 · {mismatchedTodayWork.length}건</h3>
+    <h3>{day} 등록 작업 중 배송리스트 ID 불일치 · {mismatchedTodayWork.length}건</h3>
     <button type="button" onClick={()=>setShowUnmatchedWork(v=>!v)}>
      {showUnmatchedWork?'간단히 보기':'전체 보기'}
     </button>
@@ -598,8 +597,7 @@ export default function SettlementPanel({db,session}){
      {searchResults.map(room=>{
       const selectedNow=selectedRoomId===room.id;
       const charged=charges.some(t=>t.source_room_id===room.id);
-      const hasTodayEntries=dailyRoomIds.has(room.id);
-      const linked=hostMap.find(h=>h.room_id===room.id);
+       const linked=hostMap.find(h=>h.room_id===room.id);
       const inDeliveryList=targetRoomIds.has(room.id);
       return <button type="button" key={room.id} className={selectedNow?'selected':''} onClick={()=>choose(room.id)}>
        <strong>{room.room_name}</strong>
@@ -617,7 +615,7 @@ export default function SettlementPanel({db,session}){
      <h3>{selected.room_name}</h3>
      <p className="muted">{host?.host_name||'호스트 연결 확인 필요'} · {selected.building_address||'배송 주소 미등록'} · 숙소 ID {selected.id.slice(-8)}</p>
      {!targetRoomIds.has(selected.id)&&<p className="settlement-warning" role="status">선택한 {day} 배송리스트에 포함되지 않은 숙소입니다. 등록된 작업내역은 조회할 수 있지만 청구는 확정할 수 없습니다. 날짜 또는 배송관리 숙소별칭을 확인해 주세요.</p>}
-     {similarLinkedCount>0&&<p className="settlement-warning" role="status">이 주소·호실과 유사한 다른 숙소 ID({similarRoomIds.map(other=>other.room_name).join(', ')})에 당일 작업내역 {similarLinkedCount}건이 등록돼 있습니다. 두 숙소 ID가 다르므로 자동 합산·청구하지 않습니다. 수량관리와 배송리스트의 숙소 연결을 확인해 주세요.</p>}
+     {similarLinkedCount>0&&<p className="settlement-warning" role="status">이 주소·호실과 유사한 다른 숙소 ID({similarRoomIds.map(other=>other.room_name).join(', ')})에 최근 60일 미정산 작업내역 {similarLinkedCount}건이 등록돼 있습니다. 두 숙소 ID가 다르므로 자동 합산·청구하지 않습니다. 수량관리와 배송리스트의 숙소 연결을 확인해 주세요.</p>}
      <div className="settlement-field">
       <label className="settlement-scope-checkbox">
        <input type="checkbox" checked={separate||!host?.host_id}
@@ -755,7 +753,7 @@ export default function SettlementPanel({db,session}){
       <label>정산 메모 (선택)<input value={chargeNote} onChange={e=>setChargeNote(e.target.value)}
         placeholder="필요한 경우에만 메모를 남기세요" /></label>
       <button className="settlement-confirm" type="submit" disabled={!canCharge||busy||loading}>청구 확정 · 잔액 차감</button>
-      <small>선택한 작업내역만 청구액에 포함합니다. 오늘 작업 기록을 선택한 경우 같은 숙소의 이전 미정산 내역은 별도 청구 없이 완료 처리됩니다. 다른 숙소 내역은 제외합니다.</small>
+      <small>등록일이 아닌 배송할 작업을 선택해 청구합니다. 시스템은 오늘 날짜에 등록한 작업을 선택한 경우 같은 숙소의 이전 미정산 내역을 별도 청구 없이 완료 처리하므로, 확정 전에 해당 이전 기록도 확인해 주세요.</small>
      </form>}
      <hr/>
      <h4>고객 잔액 안내문 {confirmedCopyText?'· 청구 확정':previewText?'· 청구 전 예상':''}</h4>
