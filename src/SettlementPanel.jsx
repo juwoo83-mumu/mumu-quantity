@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
-import {suggestedUnlinkedEntries,searchUnlinkedEntries} from './settlementCandidates.js';
+import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom,isWorkWithinSettlementWindow} from './settlementCandidates.js';
 import {matchingSettlementRooms,possiblyDuplicateRoomIds,todaySettlementWorkRooms} from './settlementRoomSearch.js';
 import {compact} from './deliveryAddresses.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
@@ -107,6 +107,9 @@ export default function SettlementPanel({db,session}){
  const[confirmedReceipt,setConfirmedReceipt]=useState(null);
  const[query,setQuery]=useState('');
  const[workSearchRows,setWorkSearchRows]=useState([]);
+ const[showAllWorkSearch,setShowAllWorkSearch]=useState(false);
+ const[directPickedWorks,setDirectPickedWorks]=useState([]);
+ const pendingWorkPickRef=useRef(null);
  const[workSearchLoading,setWorkSearchLoading]=useState(false);
  const[workSearchError,setWorkSearchError]=useState('');
  const[showUnmatchedWork,setShowUnmatchedWork]=useState(false);
@@ -163,16 +166,23 @@ export default function SettlementPanel({db,session}){
  const eligibleRevenue=revenueFromLedger(dayLedger);
  const suggestedEntries=useMemo(()=>suggestedUnlinkedEntries(recentUnlinked,selected,rooms),
   [recentUnlinked,selectedRoomId,rooms]);
- const foundEntries=useMemo(()=>searchUnlinkedEntries(recentUnlinked,legacyQuery),[recentUnlinked,legacyQuery]);
+ const foundEntries=useMemo(()=>legacyWorkForRoom(
+   searchUnlinkedEntries(recentUnlinked,legacyQuery),selected,rooms
+  ),[recentUnlinked,legacyQuery,selectedRoomId,rooms]);
  const suggestionIds=new Set(suggestedEntries.map(row=>row.id));
  const availableEntries=useMemo(()=>{
-  const selectedHistorical=recentUnlinked.filter(row=>chosenEntryIds.includes(row.id));
-  return [...new Map([...entries,...suggestedEntries,...foundEntries,...selectedHistorical]
+  const selectedHistorical=legacyWorkForRoom(
+   recentUnlinked.filter(row=>chosenEntryIds.includes(row.id)),selected,rooms
+  );
+  const selectedDirect=directPickedWorks.filter(row=>chosenEntryIds.includes(row.id)
+   &&(row.delivery_address_id===selectedRoomId
+    ||uniqueLegacyRoomForEntry(row,rooms)?.id===selectedRoomId));
+  return [...new Map([...entries,...suggestedEntries,...foundEntries,...selectedHistorical,...selectedDirect]
    .map(row=>[row.id,row])).values()]
    .filter(row=>!billedEntries.includes(row.id))
    .sort((a,b)=>b.created_at.localeCompare(a.created_at))
    .slice(0,120);
- },[entries,suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries]);
+ },[entries,suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries,selectedRoomId,rooms,directPickedWorks]);
  const currentCounts=useMemo(()=>{
   if(!chosenEntryIds.length)return {duvet:countValue(counts.duvet),small:countValue(counts.small),large:countValue(counts.large)};
   const chosen=new Set(chosenEntryIds);
@@ -301,7 +311,7 @@ export default function SettlementPanel({db,session}){
   const timer=window.setTimeout(async()=>{
    try{
     const {data,error:searchError}=await db.rpc('settlement_search_work_entries',{
-     p_query:query,p_limit:120
+     p_query:query,p_limit:200
     });
     if(searchError)throw searchError;
     if(active)setWorkSearchRows(data||[]);
@@ -346,6 +356,13 @@ export default function SettlementPanel({db,session}){
       ...row,restoredKind:restoredFlags.get(row.id)
     })));
    }else if(!stop)setRefundedWorkEntries([]);
+   const selection=pendingWorkPickRef.current;
+   if(selection&&selection.roomId===selectedRoomId){
+    pendingWorkPickRef.current=null;
+    setChosenEntryIds([selection.entry.id]);
+    setLegacyQuery(selection.entry.address);
+    setNotice('작업내역 1건을 '+selection.roomName+' 정산 수량으로 선택했습니다. 청구는 아직 진행하지 않았습니다.');
+   }
    const currentLinks=[
     ...links.filter(row=>row.charge_id===billed?.id).map(row=>({id:row.entry_id,autoPrior:false})),
     ...prior.filter(row=>row.charge_id===billed?.id).map(row=>({id:row.entry_id,autoPrior:true}))
@@ -359,10 +376,50 @@ export default function SettlementPanel({db,session}){
  },[selectedRoomId,accountKey,day,refresh,billed?.id]);
 
  function choose(roomId){
-  setSelectedRoomId(roomId);setLegacyQuery('');setInitialInput('');setTopUpInput('');setTopUpNote('');
+  pendingWorkPickRef.current=null;
+  setDirectPickedWorks([]);
+  setSelectedRoomId(roomId);setLegacyQuery('');setChosenEntryIds([]);
+  setInitialInput('');setTopUpInput('');setTopUpNote('');
   setExtraInput('');setExtraReason('');setRoomToLink('');
   setDiscountInput(String(pricing.find(row=>row.room_id===roomId)?.recurring_discount||0));
   setAdjustInput('');setAdjustNote('');setNotice('');setError('');
+ }
+ function selectFromAddressSearch(entry,room){
+  if(busy||loading||!room)return;
+  if(!targetRoomIds.has(room.id)){
+   setError('선택 배송일 배송리스트에 없는 숙소입니다. 배송 날짜와 숙소를 확인해 주세요.');return;
+  }
+  if(!isWorkWithinSettlementWindow(entry,day)){
+   setError('선택 배송일 기준 최근 60일 이내의 작업만 선택할 수 있습니다. 작업일과 배송일을 확인해 주세요.');return;
+  }
+  if(completedWorkIdSet.has(entry.id)){
+   setError('이미 청구에 사용되거나 정산완료된 작업은 다시 선택할 수 없습니다.');return;
+  }
+  if(dayLedger.some(row=>row.entry_type==='charge'&&row.source_room_id===room.id)){
+   setError('선택한 날짜에 이미 청구된 숙소이므로 중복 청구할 수 없습니다.');return;
+  }
+  if(entry.delivery_address_id==null){
+   if(uniqueLegacyRoomForEntry(entry,rooms)?.id!==room.id){
+    setError('다른 호실과 구분할 수 없는 작업입니다. 숙소 주소와 호실을 확인해 주세요.');return;
+   }
+  }else if(entry.delivery_address_id!==room.id){
+   setError('작업에 연결된 숙소 ID가 다르므로 합치지 않습니다.');return;
+  }
+  if(!window.confirm('작업 주소: '+entry.address+'\\n정산 숙소: '+room.room_name
+    +'\\n작업 날짜를 확인한 뒤 이번 배송 청구 수량으로 선택할까요? (이 단계에서는 차감 없음)'))return;
+  const same=selectedRoomId===room.id;
+  if(!same)choose(room.id);
+  setDirectPickedWorks(previous=>same
+    ?[...new Map([...previous,entry].map(row=>[row.id,row])).values()]
+    :[entry]);
+  setLegacyQuery(entry.address);
+  if(same){
+   setChosenEntryIds(old=>old.includes(entry.id)?old:[...old,entry.id]);
+   setNotice('이 작업을 정산 수량에 추가했습니다. 청구는 아직 확정되지 않았습니다.');
+  }else pendingWorkPickRef.current={roomId:room.id,roomName:room.room_name,entry};
+  window.requestAnimationFrame(()=>{
+   document.getElementById('settlement-entry-selection')?.scrollIntoView({behavior:'smooth',block:'start'});
+  });
  }
  async function relinkDailyWork(entry,target){
   if(!entry||!target||busy)return;
@@ -524,10 +581,34 @@ export default function SettlementPanel({db,session}){
     <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>배송리스트 · 작업내역 새로고침</button>
    </div>
    <label className="settlement-primary-search">이번 배송 정산대기 작업·숙소 찾기
-    <input type="search" placeholder="예: 종로244 / 마른내로 / 호스트 이름" value={query} onChange={e=>setQuery(e.target.value)}/>
+    <input type="search" placeholder="예: 종로244 / 마른내로 / 호스트 이름" value={query} onChange={e=>{setQuery(e.target.value);setShowAllWorkSearch(false)}}/>
    </label>
    <small className="muted">이전 배송 이후 작업한 침구를 이번 배송에 정산합니다. 작업 등록일과 배송일은 다를 수 있습니다. 최근 60일 미정산 기록을 보여주므로 직전 배송 이후 작업인지 확인해 주세요.{workReadAt?' · 기록 확인 '+new Date(workReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</small>
   </div>
+  {compact(query).length>=2&&<section className="settlement-work-search settlement-work-search-prominent" aria-label="옛 작업주소 직접검색 결과">
+   <div className="settlement-unmatched-heading">
+    <h3>옛 작업주소 직접검색 · {workSearchLoading?'조회 중…':workSearchRows.length+'건'}</h3>
+    {workSearchRows.length>8&&<button type="button" onClick={()=>setShowAllWorkSearch(v=>!v)}>{showAllWorkSearch?'최근 8건만 보기':'전체 '+workSearchRows.length+'건 보기'}</button>}
+   </div>
+   <p className="muted">작업 날짜와 배송일은 다를 수 있습니다. 숙소·호실이 확인된 미정산 기록만 선택할 수 있습니다. 선택만으로 청구되지 않습니다.</p>
+   {workSearchError&&<p className="settlement-error" role="alert">작업내역 검색 오류: {workSearchError}</p>}
+   {!workSearchLoading&&!workSearchError&&!workSearchRows.length&&<p className="muted">주소에 일치하는 작업이 없습니다. 검색어를 바꿔 주세요.</p>}
+   {!!workSearchRows.length&&<div className="settlement-work-search-results">
+    {(showAllWorkSearch?workSearchRows:workSearchRows.slice(0,8)).map(entry=>{
+     const room=entry.delivery_address_id?rooms.find(item=>item.id===entry.delivery_address_id):uniqueLegacyRoomForEntry(entry,rooms);
+     const completed=completedWorkIdSet.has(entry.id);
+     const eligible=room&&targetRoomIds.has(room.id)&&isWorkWithinSettlementWindow(entry,day)
+      &&!completed&&!charges.some(row=>row.source_room_id===room.id);
+     return <div key={entry.id} className="settlement-work-search-item">
+      <strong>{new Date(entry.created_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})} · {entry.address}</strong>
+      <small>이불 {entry.duvet} · 수건 소 {entry.small} · 대 {entry.large} · {room?'확인 숙소: '+room.room_name:'호실·숙소 ID 확인 필요'}</small>
+      {eligible?<button type="button" disabled={busy||loading} onClick={()=>selectFromAddressSearch(entry,room)}>{room.room_name}에 작업 선택</button>:
+       <small>{completed?'이미 정산완료':!room?'숙소·호실을 특정할 수 없습니다':!targetRoomIds.has(room.id)?'오늘 배송리스트 미포함':!isWorkWithinSettlementWindow(entry,day)?'해당 배송일의 최근 60일 밖':'이미 청구된 숙소'}</small>}
+     </div>;
+    })}
+   </div>}
+   {workSearchRows.length>=200&&<small className="muted">최신 200건만 표시합니다. 층·호실까지 입력해 좁혀 주세요.</small>}
+  </section>}
   <div className="settlement-summary">
    <div><small>배송리스트 정산대상</small><strong>{deliveryTargetIds.length.toLocaleString('ko-KR')}곳</strong><small>대상 중 미정산 작업 연결 {recordedTargetCount}곳 / 과거 주소 기록 별도 확인</small></div>
    <div><small>청구 확정</small><strong>{charges.length.toLocaleString('ko-KR')}건</strong></div>
@@ -576,23 +657,6 @@ export default function SettlementPanel({db,session}){
     <h3>{day} 배송리스트 · 정산대상 숙소</h3>
     <p className="muted">상단 검색창에서 배송일 기준 미정산 작업 후보를 찾을 수 있습니다. 작업일이 배송일과 다를 수 있습니다.</p>
      {query.trim()&&<p className="muted">숙소 검색 {searchResults.length}곳 · 배송리스트에 없는 숙소는 조회만 가능합니다.</p>}
-     {compact(query).length>=2&&<section className="settlement-work-search" aria-label="실제 작업내역 주소 검색 결과">
-      <h4>작업내역 주소 검색 {workSearchLoading?'· 조회 중…':'· '+workSearchRows.length+'건'}</h4>
-      <p className="muted">전체 작업 기간에서 찾습니다. 오늘 배송리스트에 없어도 기록을 확인할 수 있습니다.</p>
-      {workSearchError&&<p role="alert" className="settlement-error">작업내역 검색 오류: {workSearchError}</p>}
-      {!workSearchLoading&&!workSearchError&&!workSearchRows.length&&<p className="muted">일치하는 작업내역이 없습니다.</p>}
-      {!!workSearchRows.length&&<div className="settlement-work-search-results">
-       {workSearchRows.map(entry=>{
-        const room=rooms.find(item=>item.id===entry.delivery_address_id);
-        return <div key={entry.id} className="settlement-work-search-item">
-         <strong>{new Date(entry.created_at).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'})} · {entry.address}</strong>
-         <small>이불 {entry.duvet} · 수건 소 {entry.small} · 대 {entry.large} · {room?'숙소 연결: '+room.room_name:entry.delivery_address_id?'연결된 숙소 주소록 확인 필요':'숙소 ID 미연결 · 과거 기록'}</small>
-         {room&&<button type="button" onClick={()=>choose(room.id)}>연결된 숙소 확인</button>}
-        </div>;
-       })}
-      </div>}
-      {workSearchRows.length>=120&&<small className="muted">최신 120건까지만 표시됩니다. 검색어를 더 구체적으로 입력해 주세요.</small>}
-     </section>}
     <div className="settlement-room-list">
      {searchResults.map(room=>{
       const selectedNow=selectedRoomId===room.id;
@@ -710,10 +774,11 @@ export default function SettlementPanel({db,session}){
      <form className="settlement-form" onSubmit={charge}>
       <h4>청구 수량 확인</h4>
       <p className="muted">최근 60일의 작업내역 중 숙소 ID 연결 기록과 주소가 일치하는 미연결 후보를 표시합니다. 동일 건물의 다른 호실은 자동 추천하지 않습니다.</p>
-      <label>옛 작업주소 직접 검색 (추천 내역이 없거나 다를 때)
+      <label>선택 숙소의 옛 작업주소 직접 검색 · 다른 층 기록 제외
        <input type="search" placeholder="예: 종로244-1 2층" value={legacyQuery} onChange={e=>setLegacyQuery(e.target.value)}/>
       </label>
-      {availableEntries.length>0?<fieldset className="settlement-entry-picks">
+      {legacyQuery.trim()&&<p className="muted">이 숙소·호실로 확실하게 확인되는 작업만 표시합니다. 다른 층 작업은 별도 숙소로 선택해 주세요.</p>}
+      {availableEntries.length>0?<fieldset id="settlement-entry-selection" className="settlement-entry-picks">
        <legend>정산할 작업내역 선택 · 과거 내역 함께 선택 가능</legend>
        {availableEntries.map(entry=><label key={entry.id}>
         <input type="checkbox" checked={chosenEntryIds.includes(entry.id)}

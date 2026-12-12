@@ -34,14 +34,14 @@ test('work history search is owner-only, read-only, all dates, and bounded',()=>
 
 test('settlement main search displays actual raw entries even if room is unlinked or date is old',()=>{
  assert.match(ui,/db\.rpc\('settlement_search_work_entries'/);
- assert.match(ui,/p_query:query,p_limit:120/);
- assert.match(ui,/실제 작업내역 주소 검색 결과/);
- assert.match(ui,/전체 작업 기간에서 찾습니다/);
- assert.match(ui,/숙소 ID 미연결 · 과거 기록/);
+ assert.match(ui,/p_query:query,p_limit:200/);
+ assert.match(ui,/옛 작업주소 직접검색 결과/);
+ assert.match(ui,/작업 날짜와 배송일은 다를 수 있습니다/);
+ assert.match(ui,/호실·숙소 ID 확인 필요/);
  assert.match(ui,/entry\.address/);
  assert.match(ui,/entry\.duvet/);
  assert.match(ui,/entry\.delivery_address_id/);
- assert.match(ui,/연결된 숙소 확인/);
+ assert.match(ui,/selectFromAddressSearch\(entry,room\)/);
 });
 
 test('actual work search does not change eligibility for charging or room IDs',()=>{
