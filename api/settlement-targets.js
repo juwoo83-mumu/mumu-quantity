@@ -61,12 +61,11 @@ export default async function handler(req,res){
   const matched=ids.map(id=>'dispatch:'+id).filter(id=>existing.has(id));
   const missing=ids.length-matched.length;
   if(ids.length>0&&matched.length===0)throw new Error('배송리스트 숙소가 수량관리 주소록에 연결되지 않았습니다.');
-  if(matched.length){
-   const {error}=await admin.from('settlement_delivery_targets').upsert(
-    matched.map(room_id=>({delivery_date:day,room_id,source:String(payload.source||'today-list').slice(0,40),synced_at:new Date().toISOString()})),
-    {onConflict:'delivery_date,room_id'});
-   if(error)throw new Error('정산대상 배송리스트를 저장하지 못했습니다.');
-  }
+  // Atomic snapshot replacement. Already charged rooms remain auditable.
+  const {error:targetSyncError}=await admin.rpc('sync_settlement_delivery_targets',{
+   p_day:day,p_room_ids:matched,p_source:String(payload.source||'today-list').slice(0,40)
+  });
+  if(targetSyncError)throw new Error('배송리스트 정산대상 저장 실패: '+targetSyncError.message);
   const {data:targets,error:readError}=await admin.from('settlement_delivery_targets')
    .select('room_id').eq('delivery_date',day).limit(5000);
   if(readError)throw new Error('정산대상 배송리스트를 읽지 못했습니다.');
