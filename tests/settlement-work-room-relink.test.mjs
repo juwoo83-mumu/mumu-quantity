@@ -35,7 +35,10 @@ test('owner settlement lists matching daily work without requiring search input'
  assert.match(ui,/배송리스트와 연결되지 않은 오늘 작업/);
  assert.match(ui,/unmatchedDailyWork\(dailyEntries,rooms,hostMap,deliveryTargetIds\)/);
  assert.match(ui,/matchedTodayRooms\.map/);
- assert.match(ui,/dailyEntries\.filter\(e=>e\.delivery_address_id===room\.id\)/);
+ const todayHelper=readFileSync(new URL('../src/settlementRoomSearch.js',import.meta.url),'utf8');
+ assert.match(ui,/todaySettlementWorkRooms\(/);
+ assert.match(todayHelper,/target\.has\(row\.delivery_address_id\)/);
+ assert.match(todayHelper,/totals\.get\(row\.delivery_address_id\)/);
  assert.match(ui,/select\('id,address,duvet,small,large,created_at,delivery_address_id'\)/);
 });
 
