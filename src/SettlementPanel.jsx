@@ -7,6 +7,8 @@ import {filterActuallyRegisteredToday,actualTodayWorkTotals} from './settlementT
 import {todayKST,isoDaysBefore,isoDaysAfter} from './settlementDates.js';
 import {loadLegacyRows,loadLinkedWorkRows,loadChargeWorkLocks,loadPriorCompleted,loadWorkByIds} from './settlementWorkRepository.js';
 import {useActualTodayEntries,useSettlementWorkSearch} from './useSettlementWorkFeeds.js';
+import {useSettlementRoomWork} from './useSettlementRoomWork.js';
+import {settlementSelectableEntries} from './settlementSelectableEntries.js';
 import {ActualTodayWorkSection,HistoricalWorkSearchSection} from './SettlementWorkSections.jsx';
 import {workSelectionStatus} from './settlementWorkSelection.js';
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
@@ -75,6 +77,9 @@ export default function SettlementPanel({db,session}){
  const[syncWarning,setSyncWarning]=useState('');
  const[notice,setNotice]=useState('');
  const[refresh,setRefresh]=useState(0);
+ // Selected-room work loads independently: a failing account ledger/history
+ // query must not erase the owner-visible checkbox work list.
+ const selectedRoomWork=useSettlementRoomWork(session?.access_token,selectedRoomId,day,refresh);
  const {actualTodayEntries,actualTodayLoading,actualTodayError,actualTodayReadAt}=
   useActualTodayEntries(db,session?.access_token,refresh,workDate);
  const {workSearchRows,workSearchLoading,workSearchError}=
@@ -129,12 +134,14 @@ export default function SettlementPanel({db,session}){
   const selectedDirect=directPickedWorks.filter(row=>chosenEntryIds.includes(row.id)
    &&(row.delivery_address_id===selectedRoomId
     ||uniqueLegacyRoomForEntry(row,rooms)?.id===selectedRoomId));
-  return [...new Map([...entries,...suggestedEntries,...foundEntries,...selectedHistorical,...selectedDirect]
-   .map(row=>[row.id,row])).values()]
-   .filter(row=>!billedEntries.includes(row.id))
-   .sort((a,b)=>b.created_at.localeCompare(a.created_at))
-   .slice(0,120);
- },[entries,suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries,selectedRoomId,rooms,directPickedWorks]);
+  return settlementSelectableEntries({
+   entries,serverRoomEntries:selectedRoomWork.rows,suggestedEntries,foundEntries,
+   selectedHistorical,selectedDirect,billedEntries,completedWorkIds,
+   serverCompletedIds:selectedRoomWork.completedEntryIds
+  });
+ },[entries,selectedRoomWork.rows,selectedRoomWork.completedEntryIds,
+   suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries,
+   completedWorkIds,selectedRoomId,rooms,directPickedWorks]);
  const currentCounts=useMemo(()=>{
   if(!chosenEntryIds.length)return {duvet:countValue(counts.duvet),small:countValue(counts.small),large:countValue(counts.large)};
   const chosen=new Set(chosenEntryIds);
@@ -678,8 +685,11 @@ export default function SettlementPanel({db,session}){
        {!refunded&&<small>선택한 수량만 이번 청구액에 포함됩니다. 같은 숙소로 확실히 식별되는 이전 미정산 내역은 추가 청구 없이 완료 처리합니다. 모호한 주소는 자동으로 처리하지 않습니다.</small>}
       </div>:
      <form className="settlement-form" onSubmit={charge}>
-      <h4>청구 수량 확인</h4>
-      <p className="muted">최근 60일의 작업내역 중 숙소 ID 연결 기록과 주소가 일치하는 미연결 후보를 표시합니다. 동일 건물의 다른 호실은 자동 추천하지 않습니다.</p>
+      <h4>정산할 작업내역 · 청구 수량 확인</h4>
+      <p className="muted">선택 숙소: <strong>{selected.room_name}</strong> · 배송 정산일: {day}. 최근 60일 숙소 ID가 연결된 작업과 호실이 명확한 과거 후보만 표시합니다. 같은 건물의 다른 층은 포함되지 않습니다.</p>
+      {selectedRoomWork.loading&&<p role="status">선택 숙소 작업내역을 서버에서 별도로 조회하는 중입니다…</p>}
+      {selectedRoomWork.error&&<p className="settlement-warning" role="alert">{selectedRoomWork.error} 기존 조회에 성공한 작업은 계속 표시합니다.</p>}
+      {selectedRoomWork.readAt&&<p className="muted">숙소별 작업 직접조회: 총 {selectedRoomWork.rows.length}건 · 미정산 {selectedRoomWork.rows.filter(row=>!selectedRoomWork.completedEntryIds.includes(row.id)).length}건 · {new Date(selectedRoomWork.readAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'})} 확인</p>}
       <label>선택 숙소의 옛 작업주소 직접 검색 · 다른 층 기록 제외
        <input type="search" placeholder="예: 종로244-1 2층" value={legacyQuery} onChange={e=>setLegacyQuery(e.target.value)}/>
       </label>
@@ -692,7 +702,7 @@ export default function SettlementPanel({db,session}){
         <span><strong>{entry.delivery_address_id?'숙소 연결':'미연결 · '+(suggestionIds.has(entry.id)?'주소 추천':'직접 검색')}</strong>
          {' · '+entry.created_at.slice(0,10)+' · '+entry.address+' · 이불 '+entry.duvet+' / 소 '+entry.small+' / 대 '+entry.large}</span>
        </label>)}
-      </fieldset>:<p className="muted">최근 60일간 일치하는 기록이 없습니다. 과거 작업주소를 검색하거나 수량을 직접 입력할 수 있습니다.</p>}
+      </fieldset>:<p className="muted">{selectedRoomWork.loading?'숙소 작업내역 조회 중입니다…':selectedRoomWork.error?'숙소별 작업 조회 오류를 확인한 뒤 다시 조회해 주세요.':'최근 60일간 정산 가능한 작업내역이 없습니다. 완료 기록인지 확인하거나 과거 작업주소를 검색해 주세요.'}</p>}
       <p className="muted">선택한 작업내역은 과거 날짜·미연결 기록도 함께 합산되며, 청구를 확정하면 모두 정산완료로 저장되어 다음 정산 목록에서 제외됩니다.</p>
       <div className="settlement-qty-row">
        {[['duvet','이불커버'],['small','수건 소'],['large','수건 대']].map(([key,label])=><label key={key}>
