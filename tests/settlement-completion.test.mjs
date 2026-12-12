@@ -19,8 +19,8 @@ test('all selected historic entry IDs are atomically linked to the completed cha
  assert.match(sql,/created_at>=\(\(p_day-60\)/);
  assert.match(sql,/if source_count>0 then[\s\S]*insert into public\.settlement_charge_entries\(entry_id,charge_id\)/);
  assert.match(sql,/select entry_id,id from unnest\(p_entry_ids\) entry_id/);
- assert.match(panel,/linkedToThisCharge=links\.filter\(row=>row\.charge_id===billed\?\.id\)/);
- assert.match(panel,/이번 정산에 포함된 작업내역/);
+ assert.match(panel,/links\.filter\(row=>row\.charge_id===billed\?\.id\)/);
+ assert.match(panel,/정산완료 작업내역/);
  assert.match(panel,/정산완료/);
 });
 
@@ -32,10 +32,13 @@ test('settlement still requires delivery-list membership and prohibits duplicate
  assert.match(sql,/if not public\.is_owner\(\)/);
 });
 
-test('unselected records are not implicitly settled',()=>{
+test('unselected previous records are cleared separately only for the same lodging',()=>{
  assert.match(sql,/insert into public\.settlement_charge_entries\(entry_id,charge_id\)[\s\S]*unnest\(p_entry_ids\)/);
  assert.doesNotMatch(sql,/update public\.entries/);
- assert.match(panel,/다른 숙소의 내역은 자동 포함하지 않습니다/);
+ const autoSql=readFileSync(new URL('../sql/20261212_settlement_prior_auto_complete.sql',import.meta.url),'utf8');
+ assert.match(autoSql,/e\.delivery_address_id=p_room_id or/);
+ assert.match(autoSql,/having count\(distinct id\)=1/);
+ assert.match(panel,/이전 미정산 내역은 별도 청구 없이 완료 처리됩니다/);
 });
 
 test('linked room work records retain their lodging ID for correct labels',()=>{
