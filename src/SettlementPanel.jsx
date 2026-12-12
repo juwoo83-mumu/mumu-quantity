@@ -484,7 +484,7 @@ export default function SettlementPanel({db,session}){
   {error&&<p className="settlement-error" role="alert">{error}</p>}
   {notice&&<p className="settlement-success" role="status">{notice}</p>}
   <section className="settlement-today-matched" aria-label="오늘 등록된 작업이 있는 정산 숙소">
-   <h3>{day} 오늘 작업 등록 숙소 · {matchedTodayRooms.length}곳{query.trim()?' (검색 결과)':''}</h3>
+   <h3>{day} 작업이 등록된 정산 대상 · {matchedTodayRooms.length}곳{query.trim()?' (검색 결과)':''}</h3>
    {matchedTodayRooms.length?<div className="settlement-today-chips">
     {matchedTodayRooms.map(room=><button key={room.id} type="button"
      disabled={loading||busy} onClick={()=>choose(room.id)}>
