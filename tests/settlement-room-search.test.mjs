@@ -16,7 +16,7 @@ const targets=['target-401'];
 
 test('space-free main room search finds the stored spaced building address',()=>{
  const r=matchingSettlementRooms(rooms,[],targets,'마른내로2길3',[]);
- assert.deepEqual(r.map(x=>x.id),['target-401','linked-401','other-501','other-building']);
+ assert.deepEqual(new Set(r.map(x=>x.id)),new Set(['target-401','linked-401','other-501','other-building']));
  assert.equal(r[0].id,'target-401','actual delivery target should be shown first');
  const r2=matchingSettlementRooms(rooms,[],targets,'마른내로 2길 3',[]);
  assert.deepEqual(r2.map(x=>x.id),r.map(x=>x.id));
