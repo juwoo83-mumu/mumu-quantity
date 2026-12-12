@@ -15,7 +15,9 @@ test('owner settlement target list comes from daily dispatch feed, not quantity 
  const src=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
  const api=readFileSync(new URL('../api/settlement-targets.js',import.meta.url),'utf8');
  assert.match(src,/fetch\('\/api\/settlement-targets\?date='/);
- assert.match(src,/targetRoomIds\.has\(row\.id\)/);
+ const search=readFileSync(new URL('../src/settlementRoomSearch.js',import.meta.url),'utf8');
+ assert.match(search,/target\.has\(r\.id\)/); // blank search still lists only dispatch targets
+ assert.match(search,/r\.source==='dispatch'/);
  assert.match(src,/targetRoomIds\.has\(selected\.id\)/);
  assert.match(src,/setTargetError\(/);
  assert.match(api,/\/api\/integrations\/settlement-list/);
