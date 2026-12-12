@@ -1,11 +1,9 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
-import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom,isWorkWithinSettlementWindow} from './settlementCandidates.js';
-import {matchingSettlementRooms,possiblyDuplicateRoomIds,todaySettlementWorkRooms} from './settlementRoomSearch.js';
-import {compact} from './deliveryAddresses.js';
+import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom} from './settlementCandidates.js';
+import {matchingSettlementRooms,possiblyDuplicateRoomIds} from './settlementRoomSearch.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
 import {uniqueHistoricalRoomCandidates,pendingSettlementWorkRooms} from './settlementPendingWork.js';
 import {filterActuallyRegisteredToday,actualTodayWorkTotals} from './settlementTodayWork.js';
-
 import {todayKST,isoDaysBefore,isoDaysAfter} from './settlementDates.js';
 import {loadLegacyRows,loadLinkedWorkRows,loadChargeWorkLocks,loadPriorCompleted,loadWorkByIds} from './settlementWorkRepository.js';
 import {useActualTodayEntries,useSettlementWorkSearch} from './useSettlementWorkFeeds.js';
@@ -22,7 +20,7 @@ export default function SettlementPanel({db,session}){
  const[pricing,setPricing]=useState([]);
  const[accounts,setAccounts]=useState([]);
  const[dailyEntries,setDailyEntries]=useState([]);
-  const[showAllActualToday,setShowAllActualToday]=useState(false);
+ const[showAllActualToday,setShowAllActualToday]=useState(false);
  const[pendingLinkedWork,setPendingLinkedWork]=useState([]);
  const[completedWorkIds,setCompletedWorkIds]=useState([]);
  const[deliveryTargetIds,setDeliveryTargetIds]=useState([]);
