@@ -21,14 +21,15 @@
 - 복사용 고객 안내문은 기존 양식: `이불 ?세트, 수건 소 ?, 대 ?, 잔액 ?원`. 0개 항목 생략, 잔액 20,000원 미만이면 '입금 확인 부탁드려요'.
 - 수량이 없는 고객도 **잔액 초기 설정·충전금 관리** 가능. 입금만으로 매출 발생하지 않음.
 
-## 개발/반영 상태
-- 수량관리 코드: `feature/settlement-ledger-20261212` (운영 `main` 미병합).
-- 수량관리 테스트 Supabase 프로젝트 `auefpvbcsdjniwvxeawm`: 정산 원장 테이블 및 수량 기준 청구 함수 적용.
-- 운영 Supabase 프로젝트 `kaebuplwtzpfajqpazid`: **정산 원장 마이그레이션 미적용**.
-- 배송관리 `staging`: 호스트/숙소 ID를 매핑하기 위한 기존 읽기 전용 API 사용. 정산 화면에서는 배송완료 조회를 하지 않음.
-- `/api/settlement-day`는 정산 코드 브랜치에서 제거.
-- 테스트 Supabase에 존재하는 구형 `settlement_completed_rooms`는 과거 프로토타입 잔여 테이블이며 **현재 정산 화면·청구 함수에서 참조하지 않음**. 새 설치 SQL에는 포함하지 않음.
-- 실제 직원·대표자 로그인 연동, 정산일별 수량/청구/복사용 안내문 end-to-end 테스트 완료 후 운영 출시.
+## 운영 반영 상태 (2026-12-12)
+- GitHub PR #8을 `main`에 squash merge: `78ea185aebb70f9bfedc049eb206436b9941411d`.
+- Vercel Production: `https://mumu-quantity.vercel.app` **READY**, 실제 HTTP 200 확인. 백엔드 `/api/shipping-addresses`는 로그인하지 않으면 401 반환 확인.
+- 운영 Supabase 프로젝트 `kaebuplwtzpfajqpazid`: 정산 원장 및 호스트 매핑 관련 마이그레이션 적용 완료. 13:00 KST 제한 함수 확인.
+- 적용 전후 기존 작업내역 **3,430건**과 배송 숙소 주소록 **371곳** 보존 확인. 신규 정산계정·청구는 **0건**으로 시작했으며 잔액을 임의 입력·차감하지 않음.
+- 배송관리의 비공개 숙소/호스트 내보내기 API와 Vercel 운영 서버 설정을 통해, 대표자 화면 새로고침 시 숙소/호스트 매핑을 갱신하도록 연결. **실제 대표자 로그인 후 첫 동기화 및 청구/환불 전 과정은 아직 수동 검증 필요**.
+- Vercel 빌드 시 Node 테스트 **20개 통과**. 기존 배차·배송완료 연동은 요구하지 않으며 `/api/settlement-day`는 사용하지 않음.
+- 이전 `settlement_completed_rooms` 실험 테이블은 정산 기능과 무관하며, 운영 설치에는 포함하지 않음.
+- 기존 작업내역의 잔액 안내 양식은 실제 정산 프로세스 검증 때까지 유지. 완전 자동 청구도 미구현(요금 산정은 자동, 대표자가 청구 확정).
 
 ## 필요한 프리뷰 연결 설정
 - 수량관리 Preview: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, 서버전용 `QUANTITY_SUPABASE_SERVICE_ROLE_KEY`는 모두 **수량관리 테스트 Supabase 프로젝트**를 사용.
