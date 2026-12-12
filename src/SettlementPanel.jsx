@@ -255,8 +255,8 @@ export default function SettlementPanel({db,session}){
   finally{setLoading(false);}
  }
  useEffect(()=>{if(session?.access_token)load();},[day,refresh,session?.access_token]);
- // Workers enter quantities after the owner opens this tab. Refresh the day's
- // work automatically, without altering the dispatch target snapshot or ledger.
+ // Laundry is recorded between deliveries: refresh pending work from prior
+ // dates as well. Only read quantity/completion state, never change billing.
  useEffect(()=>{
   if(!db||!session?.access_token)return;
   let active=true;
@@ -265,11 +265,22 @@ export default function SettlementPanel({db,session}){
    if(!active||document.visibilityState!=='visible'
      ||Date.now()-lastWorkPollRef.current<45000)return;
    lastWorkPollRef.current=Date.now();
-   const {data,error:workError}=await db.from('entries')
-    .select('id,address,duvet,small,large,created_at,delivery_address_id')
-    .gte('created_at',day+'T00:00:00+09:00')
-    .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00').limit(5000);
-   if(!workError&&active){setDailyEntries(data||[]);setWorkReadAt(Date.now());}
+   try{
+    const [linked,legacy,charged,prior]=await Promise.all([
+     loadLinkedWorkRows(db,day),loadLegacyRows(db,day),
+     loadChargeWorkLocks(db),loadPriorCompleted(db)
+    ]);
+    if(active){
+     setPendingLinkedWork(linked);
+     setRecentUnlinked(legacy);
+     setCompletedWorkIds([...new Set([
+      ...charged.map(row=>row.entry_id),...prior.map(row=>row.entry_id)
+     ])]);
+     setWorkReadAt(Date.now());
+    }
+   }catch{
+    // Preserve last successful snapshot until manual refresh.
+   }
   };
   const timer=window.setInterval(refreshWork,30000);
   const onVisible=()=>{if(document.visibilityState==='visible')refreshWork();};
@@ -513,13 +524,13 @@ export default function SettlementPanel({db,session}){
     <label>정산일 <input type="date" value={day} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{setSelectedRoomId('');setDay(e.target.value)}}/></label>
     <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>배송리스트 · 작업내역 새로고침</button>
    </div>
-   <label className="settlement-primary-search">오늘 작업 및 정산 숙소 찾기
+   <label className="settlement-primary-search">이번 배송 정산대기 작업·숙소 찾기
     <input type="search" placeholder="예: 종로244 / 마른내로 / 호스트 이름" value={query} onChange={e=>setQuery(e.target.value)}/>
    </label>
-   <small className="muted">공백 없이 검색해도 됩니다. 오늘 작업이 있는 숙소가 아래에 먼저 표시됩니다.{workReadAt?' · 수량 확인 '+new Date(workReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</small>
+   <small className="muted">이전 배송 이후 작업한 침구를 이번 배송에 정산합니다. 작업 등록일과 배송일은 다를 수 있습니다. 최근 60일 미정산 기록을 보여주므로 직전 배송 이후 작업인지 확인해 주세요.{workReadAt?' · 기록 확인 '+new Date(workReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</small>
   </div>
   <div className="settlement-summary">
-   <div><small>배송리스트 정산대상</small><strong>{deliveryTargetIds.length.toLocaleString('ko-KR')}곳</strong><small>대상 중 수량등록 연결 {recordedTargetCount}곳 / 미연결 작업 {dailyEntries.filter(row=>!row.delivery_address_id).length}건</small></div>
+   <div><small>배송리스트 정산대상</small><strong>{deliveryTargetIds.length.toLocaleString('ko-KR')}곳</strong><small>대상 중 미정산 작업 연결 {recordedTargetCount}곳 / 과거 주소 기록 별도 확인</small></div>
    <div><small>청구 확정</small><strong>{charges.length.toLocaleString('ko-KR')}건</strong></div>
    <div><small>에어비앤비 실매출 · 확정 청구</small><strong>{krw(eligibleRevenue)}</strong></div>
   </div>
@@ -529,15 +540,18 @@ export default function SettlementPanel({db,session}){
   {syncWarning&&<p className="settlement-warning" role="status">{syncWarning}</p>}
   {error&&<p className="settlement-error" role="alert">{error}</p>}
   {notice&&<p className="settlement-success" role="status">{notice}</p>}
-  <section className="settlement-today-matched" aria-label="오늘 등록된 작업이 있는 정산 숙소">
-   <h3>{day} 작업이 등록된 정산 대상 · {matchedTodayRooms.length}곳{query.trim()?' (검색 결과)':''}</h3>
-   {matchedTodayRooms.length?<div className="settlement-today-chips">
-    {matchedTodayRooms.map(room=><button key={room.id} type="button"
+  <section className="settlement-today-matched" aria-label="선택 배송일에 정산할 미정산 작업 후보">
+   <h3>{day} 배송대상 · 미정산 작업 후보 {pendingDeliveryRooms.length}곳{query.trim()?' (검색 결과)':''}</h3>
+   <p className="muted">최근 60일 중 완료되지 않은 작업입니다. 숙소 ID가 연결된 수량만 합계를 표시하며, 직전 배송 이후 작업인지 확인 후 청구해 주세요.</p>
+   {pendingDeliveryRooms.length?<div className="settlement-today-chips">
+    {pendingDeliveryRooms.map(room=><button key={room.id} type="button"
      disabled={loading||busy} onClick={()=>choose(room.id)}>
      <strong>{room.room_name}</strong>
-     <small>작업 {room.workCount}건 · 이불 {room.duvet}개 · 수건 소 {room.small}개 / 대 {room.large}개</small>
+     {room.workCount>0?<small>숙소 ID 연결 · 미정산 {room.workCount}건 · 이불 {room.duvet}개 · 수건 소 {room.small}개 / 대 {room.large}개</small>:
+      <small>숙소 ID 연결된 미정산 수량 없음</small>}
+     {room.legacyCandidateCount>0&&<small>과거 주소기록 {room.legacyCandidateCount}건 · 확인 후 선택 (수량 자동 합산 안 함)</small>}
     </button>)}
-   </div>:<p className="muted">{loading?'작업내역 확인 중…':query.trim()?'검색어와 일치하는 오늘 작업 숙소가 없습니다. 아래 정산 대상 숙소 검색 및 전체 작업내역을 확인해 주세요.':'선택한 날짜의 등록된 작업이 배송리스트에 아직 없습니다.'}</p>}
+   </div>:<p className="muted">{loading?'미정산 작업내역 확인 중…':query.trim()?'검색어와 일치하는 미정산 작업 후보가 없습니다. 아래 배송대상 목록과 작업내역 검색을 확인해 주세요.':'최근 60일간 확인된 미정산 작업이 없습니다. 아래 배송대상 목록에서 숙소를 선택할 수 있습니다.'}</p>}
   </section>
   {mismatchedTodayWork.length>0&&<section className="settlement-unmatched-work" aria-label="정산 배송리스트와 연결되지 않은 작업">
    <div className="settlement-unmatched-heading">
@@ -561,7 +575,7 @@ export default function SettlementPanel({db,session}){
   <div className="settlement-layout">
    <section className="settlement-rooms">
     <h3>{day} 배송리스트 · 정산대상 숙소</h3>
-    <p className="muted">상단 검색창에서 숙소·주소를 검색할 수 있습니다. 오늘 수량이 있는 숙소는 상단에 먼저 표시됩니다.</p>
+    <p className="muted">상단 검색창에서 배송일 기준 미정산 작업 후보를 찾을 수 있습니다. 작업일이 배송일과 다를 수 있습니다.</p>
      {query.trim()&&<p className="muted">숙소 검색 {searchResults.length}곳 · 배송리스트에 없는 숙소는 조회만 가능합니다.</p>}
      {compact(query).length>=2&&<section className="settlement-work-search" aria-label="실제 작업내역 주소 검색 결과">
       <h4>작업내역 주소 검색 {workSearchLoading?'· 조회 중…':'· '+workSearchRows.length+'건'}</h4>
@@ -590,8 +604,8 @@ export default function SettlementPanel({db,session}){
       return <button type="button" key={room.id} className={selectedNow?'selected':''} onClick={()=>choose(room.id)}>
        <strong>{room.room_name}</strong>
        <small>{linked?.host_name||'호스트 연결 확인 필요'} · {room.building_address||'주소 미등록'}</small>
-       <span className={!inDeliveryList?'settlement-tag-await':charged?'settlement-tag-charged':hasTodayEntries?'settlement-tag-done':'settlement-tag-await'}>
-        {!inDeliveryList?'배송리스트 미포함 · 조회만':charged?'청구 확정':hasTodayEntries?'작업 기록 있음':'작업 기록 없음'}
+       <span className={!inDeliveryList?'settlement-tag-await':charged?'settlement-tag-charged':pendingDeliveryRooms.some(item=>item.id===room.id)?'settlement-tag-done':'settlement-tag-await'}>
+        {!inDeliveryList?'배송리스트 미포함 · 조회만':charged?'청구 확정':pendingDeliveryRooms.some(item=>item.id===room.id)?'미정산 작업 후보 있음':'미정산 기록 확인 필요'}
        </span>
       </button>;
      })}
