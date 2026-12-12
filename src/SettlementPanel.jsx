@@ -223,6 +223,8 @@ export default function SettlementPanel({db,session}){
   try{
    const {error:e}=await db.rpc(name,values);
    if(e)throw e;
+   // A top-up, adjustment or refund changes the balance; never reuse a cached receipt.
+   setConfirmedReceipt(null);
    setNotice(success);
    setRefresh(v=>v+1);
    return true;
