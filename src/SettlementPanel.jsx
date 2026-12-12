@@ -4,6 +4,7 @@ import {matchingSettlementRooms,possiblyDuplicateRoomIds,todaySettlementWorkRoom
 import {compact} from './deliveryAddresses.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
 import {uniqueHistoricalRoomCandidates,pendingSettlementWorkRooms} from './settlementPendingWork.js';
+import {filterActuallyRegisteredToday,actualTodayWorkTotals} from './settlementTodayWork.js';
 
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
@@ -163,13 +164,9 @@ export default function SettlementPanel({db,session}){
     legacyCandidateCounts,query,dayLedger]);
  const completedWorkIdSet=new Set(completedWorkIds);
  const actualToday= todayKST();
- const todayQuery=compact(query);
- const matchingActualToday=useMemo(()=>actualTodayEntries.filter(row=>{
-  if(todayQuery.length<2)return true;
-  const linked=rooms.find(room=>room.id===row.delivery_address_id);
-  return [row.address,linked?.room_name,linked?.alias,linked?.building_address]
-   .some(value=>compact(value).includes(todayQuery));
- }),[actualTodayEntries,rooms,todayQuery]);
+ const matchingActualToday=useMemo(()=>filterActuallyRegisteredToday(actualTodayEntries,rooms,query),
+  [actualTodayEntries,rooms,query]);
+ const actualTodayTotals=useMemo(()=>actualTodayWorkTotals(matchingActualToday),[matchingActualToday]);
  const recordedTargetCount=new Set(pendingLinkedWork.filter(e=>!completedWorkIdSet.has(e.id))
   .map(e=>e.delivery_address_id).filter(id=>targetRoomIds.has(id))).size;
  const mismatchedTodayWork=useMemo(()=>unmatchedDailyWork(dailyEntries,rooms,hostMap,deliveryTargetIds),
@@ -641,7 +638,7 @@ export default function SettlementPanel({db,session}){
   </div>
   <section className="settlement-actual-today" aria-label="오늘 실제 수량등록 작업내역">
    <div className="settlement-unmatched-heading">
-    <h3>오늘 수량등록 작업내역 · {matchingActualToday.length}건{query.trim()?' (주소 검색 결과)':''}</h3>
+    <h3>오늘 수량등록 작업내역 · {actualTodayTotals.workCount}건{query.trim()?' (주소 검색 결과)':''}</h3>
     {matchingActualToday.length>8&&<button type="button" onClick={()=>setShowAllActualToday(v=>!v)}>{showAllActualToday?'최근 8건 보기':'전체 '+matchingActualToday.length+'건 보기'}</button>}
    </div>
    <p className="muted">{actualToday}에 직원이 입력한 실제 작업기록입니다. 위의 정산일과 별개로 조회합니다. 등록일이 오늘이라고 오늘 배송에 자동 청구되지는 않습니다.{actualTodayReadAt?' · 마지막 조회 '+new Date(actualTodayReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</p>
