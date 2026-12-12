@@ -14,7 +14,7 @@ const emptyCounts=()=>({duvet:'',small:'',large:''});
 const initialWorkDate=()=>{
  const candidate=new URLSearchParams(window.location.search).get('workDate');
  const now=todayKST();
- if(typeof candidate!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(candidate))return now;
+ if(typeof candidate!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(candidate))return now;
  const date=new Date(candidate+'T00:00:00Z');
  return !Number.isNaN(date.valueOf())&&date.toISOString().slice(0,10)===candidate
   &&candidate<=now&&candidate>=isoDaysBefore(now,30)?candidate:now;
