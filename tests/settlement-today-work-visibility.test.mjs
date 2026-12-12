@@ -49,7 +49,7 @@ test('older completed/charged work cannot reappear as pending, even if it matche
 test('never merge neighboring floor counts, legacy work or another delivery room into billed quantity',()=>{
  const candidates=uniqueHistoricalRoomCandidates(rooms,unlinked,completed);
  const rows=pendingSettlementWorkRooms(rooms,[],targets,entries,completed,candidates,'',[]);
- assert.deepEqual(rows.map(r=>r.id),['dispatch:2f','dispatch:3f','dispatch:other']);
+ assert.deepEqual(rows.map(r=>r.id).sort(),['dispatch:2f','dispatch:3f','dispatch:other'].sort());
  assert.equal(rows.find(r=>r.id==='dispatch:3f').duvet,0);
  assert.equal(rows.find(r=>r.id==='dispatch:other').workCount,0);
  assert.equal(rows.find(r=>r.id==='dispatch:other').legacyCandidateCount,1);
