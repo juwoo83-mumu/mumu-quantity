@@ -23,9 +23,10 @@ test('charging is revenue; deposits and excluded SK/personal are not',()=>{
   {entry_type:'topup',signed_amount:300000,revenue_category:'airbnb'},
   {entry_type:'charge',signed_amount:-110000,revenue_category:'sk'},
   {entry_type:'charge',signed_amount:-35000,revenue_category:'personal'},
-  {entry_type:'correction',signed_amount:10000,revenue_category:'airbnb'}
+  {entry_type:'correction',signed_amount:10000,revenue_category:'airbnb'},
+  {entry_type:'refund',signed_amount:5000,revenue_category:'airbnb'}
  ];
- assert.equal(revenueFromLedger(rows),15000);
+ assert.equal(revenueFromLedger(rows),10000);
 });
 test('invalid quantities cannot generate a charge',()=>{
  assert.throws(()=>settlementCharge({duvet:-1,small:0,large:0}));
