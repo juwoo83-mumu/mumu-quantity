@@ -40,7 +40,7 @@ test('prominent search filters daily registered work and is not buried in bottom
  assert.match(src,/className="settlement-primary-search"/);
  assert.match(src,/placeholder="예: 종로244 \/ 마른내로/);
  assert.match(src,/todaySettlementWorkRooms\(/);
- assert.match(src,/오늘 작업 등록 숙소/);
+ assert.match(src,/작업이 등록된 정산 대상/);
  assert.match(src,/room\.workCount/);
  assert.match(src,/room\.small/);
  assert.match(src,/setQuery\(e\.target\.value\)/);
