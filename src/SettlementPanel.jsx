@@ -4,7 +4,6 @@ import {suggestedUnlinkedEntries,searchUnlinkedEntries} from './settlementCandid
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
-const categories={unclassified:'미분류 · 실매출에서 제외',airbnb:'에어비앤비 매출',sk:'SK 제외',personal:'개인고객 제외',other:'기타 제외'};
 const isoDaysBefore=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10)};
 const isoDaysAfter=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
 // Read legacy work records in pages: PostgREST deployments can cap results at 1,000 rows.
@@ -106,7 +105,7 @@ export default function SettlementPanel({db,session}){
  },[rooms,query,deliveryTargetIds,hostMap,dayLedger]);
  const selectedPaidBalance=current?.balance===null||current?.balance===undefined?null:Number(current.balance);
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
- const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&current?.revenue_category!=='unclassified'&&!billed&&estimated>0&&!waitingForOne;
+ const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&!billed&&estimated>0&&!waitingForOne;
  const lastCharge=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const copyText=lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'';
 
@@ -232,10 +231,6 @@ export default function SettlementPanel({db,session}){
   if(!window.confirm(value?'이 숙소의 잔액을 별도로 관리할까요? 기존 잔액은 자동으로 옮겨지지 않습니다.':'이 숙소를 호스트 공동잔액으로 전환할까요? 기존 잔액은 자동으로 합산되지 않습니다.'))return;
   act('settlement_set_room_scope',{p_room_id:selected.id,p_separate:value},'정산 단위를 변경했습니다. 초기 잔액을 다시 확인해 주세요.');
  }
- function setCategory(value){
-  if(!selected)return;
-  act('settlement_set_category',{p_room_id:selected.id,p_category:value},'매출 분류가 변경됐습니다');
- }
  function refundCharge(){
   if(!billed||refunded)return;
   const note=window.prompt('확정 청구를 취소할 이유를 4글자 이상 입력해 주세요. 충전금과 달리 매출 집계에서도 차감됩니다.');
@@ -246,7 +241,7 @@ export default function SettlementPanel({db,session}){
  }
  async function charge(e){
   e.preventDefault();
-  if(!canCharge){setError('초기 잔액·매출 분류·청구 수량을 확인해 주세요');return;}
+  if(!canCharge){setError('초기 잔액과 청구 수량을 확인해 주세요');return;}
   const note='정산일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated);
   if(!window.confirm(note+'\n선택한 작업내역 '+chosenEntryIds.length+'건(과거 내역 포함)을 정산완료로 기록하고 잔액에서 차감할까요?'))return;
   if(await act('settlement_confirm_charge',{
@@ -264,7 +259,7 @@ export default function SettlementPanel({db,session}){
  return <section className="settlement-panel">
   <div className="settlement-intro">
    <h2>정산관리 <small>대표자 전용</small></h2>
-   <p className="muted">정산대상은 해당 날짜 배송관리의 배송리스트에 있는 숙소입니다. 수량 등록이나 배차·배송완료 처리는 대상 선정 조건이 아닙니다. 당일 오후 1시 이후 수량 확인 후 청구합니다. 충전금은 매출이 아닙니다.</p>
+   <p className="muted">이곳은 에어비앤비 숙소 정산 전용입니다. SK 호텔·개인고객 매출은 여기서 정산하지 않습니다. 대상은 날짜별 배송리스트를 기준으로 하며, 당일 오후 1시 이후 수량 확인 후 청구할 수 있습니다. 충전금은 매출이 아닙니다.</p>
    <p className={waitingForOne?'settlement-warning':'settlement-success'} role="status">{waitingForOne?'당일 정산은 오후 1시부터 확정 가능합니다. (현재 대기)':'선택일은 오후 1시 정산 기준을 지났습니다. 수량 확인 후 청구할 수 있습니다.'}</p>
    <div className="settlement-toolbar">
     <label>정산일 <input type="date" value={day} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{setSelectedRoomId('');setDay(e.target.value)}}/></label>
@@ -274,7 +269,7 @@ export default function SettlementPanel({db,session}){
   <div className="settlement-summary">
    <div><small>배송리스트 정산대상</small><strong>{deliveryTargetIds.length.toLocaleString('ko-KR')}곳</strong><small>대상 중 수량등록 연결 {recordedTargetCount}곳 / 미연결 작업 {dailyEntries.filter(row=>!row.delivery_address_id).length}건</small></div>
    <div><small>청구 확정</small><strong>{charges.length.toLocaleString('ko-KR')}건</strong></div>
-   <div><small>실매출 · 확정 청구 기준</small><strong>{krw(eligibleRevenue)}</strong></div>
+   <div><small>에어비앤비 실매출 · 확정 청구</small><strong>{krw(eligibleRevenue)}</strong></div>
   </div>
   {loading&&<p role="status">배송리스트와 정산 수량·고객 잔액을 불러오고 있습니다…</p>}
   {targetError&&<p className="settlement-error" role="alert">{targetError} 다른 숙소를 임의로 정산대상에 추가하지 않습니다.</p>}
@@ -328,15 +323,6 @@ export default function SettlementPanel({db,session}){
       <button type="submit" disabled={busy}>초기 잔액 등록</button>
       <p className="muted">이미 고객이 보유한 잔액을 한 번만 입력합니다. 이후에는 충전·조정 이력으로 관리합니다.</p>
      </form>:<>
-      <div className="settlement-field">
-       <label>매출 분류
-        <select value={current?.revenue_category||'unclassified'} disabled={busy} onChange={e=>setCategory(e.target.value)}>
-         {Object.entries(categories).map(([key,label])=><option key={key} value={key}>{label}</option>)}
-        </select>
-       </label>
-       <small>SK·개인고객·기타 제외 계정의 서비스 청구액은 실매출 KPI에서 제외합니다.</small>
-       {current?.revenue_category==='unclassified'&&<p className="settlement-warning">실매출을 정확히 구분하기 위해 청구 전에 수익 분류를 선택해 주세요.</p>}
-      </div>
       <form className="settlement-form" onSubmit={addTopup}>
        <h4>고객 충전금 추가</h4>
        <label>충전 금액<input type="number" min="1" required value={topUpInput} onChange={e=>setTopUpInput(e.target.value)}/></label>
