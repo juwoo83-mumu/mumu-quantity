@@ -17,3 +17,12 @@ export const settlementCopyText=(q,balance)=>{
 export const revenueFromLedger=rows=>rows
  .filter(row=>['charge','refund'].includes(row.entry_type)&&row.revenue_category==='airbnb')
  .reduce((sum,row)=>sum-Number(row.signed_amount),0);
+
+// Settlement eligibility is independent of driver checkoffs and fixed to 13:00 Asia/Seoul.
+export function settlementReady(day,now=new Date()){
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+ if(!day||day>today)return false;
+ if(day<today)return true;
+ const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',hour:'2-digit',hourCycle:'h23'}).format(now));
+ return hour>=13;
+}
