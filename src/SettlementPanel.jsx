@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {suggestedUnlinkedEntries,searchUnlinkedEntries} from './settlementCandidates.js';
 import {matchingSettlementRooms,possiblyDuplicateRoomIds} from './settlementRoomSearch.js';
+import {compact} from './deliveryAddresses.js';
 
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount} from './settlementMath.js';
@@ -68,6 +69,9 @@ export default function SettlementPanel({db,session}){
  const[settledEntries,setSettledEntries]=useState([]);
  const[confirmedReceipt,setConfirmedReceipt]=useState(null);
  const[query,setQuery]=useState('');
+ const[workSearchRows,setWorkSearchRows]=useState([]);
+ const[workSearchLoading,setWorkSearchLoading]=useState(false);
+ const[workSearchError,setWorkSearchError]=useState('');
  const[selectedRoomId,setSelectedRoomId]=useState('');
  const[initialInput,setInitialInput]=useState('');
  const[topUpInput,setTopUpInput]=useState('');
@@ -176,6 +180,28 @@ export default function SettlementPanel({db,session}){
   finally{setLoading(false);}
  }
  useEffect(()=>{if(session?.access_token)load();},[day,refresh,session?.access_token]);
+ // Search actual work-entry history, not just the chosen day's delivery directory.
+ // Server enforces owner-only access; addresses are normalized across all dates.
+ useEffect(()=>{
+  const text=compact(query);
+  if(!db||!session?.access_token||text.length<2){
+   setWorkSearchRows([]);setWorkSearchError('');setWorkSearchLoading(false);return;
+  }
+  let active=true;
+  setWorkSearchLoading(true);setWorkSearchError('');
+  const timer=window.setTimeout(async()=>{
+   try{
+    const {data,error:searchError}=await db.rpc('settlement_search_work_entries',{
+     p_query:query,p_limit:120
+    });
+    if(searchError)throw searchError;
+    if(active)setWorkSearchRows(data||[]);
+   }catch(e){
+    if(active){setWorkSearchRows([]);setWorkSearchError(e.message||'작업내역 검색에 실패했습니다.');}
+   }finally{if(active)setWorkSearchLoading(false);}
+  },200);
+  return()=>{active=false;window.clearTimeout(timer);};
+ },[db,query,session?.access_token,refresh]);
  useEffect(()=>{const timer=setInterval(()=>setNowTick(Date.now()),30000);return()=>clearInterval(timer);},[]);
  useEffect(()=>{
   if(!selectedRoomId){setEntries([]);setAccountLedger([]);setBilledEntries([]);setSettledEntries([]);return;}
@@ -340,7 +366,24 @@ export default function SettlementPanel({db,session}){
    <section className="settlement-rooms">
     <h3>{day} 배송리스트 · 정산대상 숙소</h3>
     <input type="search" placeholder="호스트·숙소·주소 검색 (띄어쓰기 무관: 마른내로2길3)" value={query} onChange={e=>setQuery(e.target.value)}/>
-     {query.trim()&&<p className="muted">검색 결과 {searchResults.length}곳 · 해당 날짜 배송리스트에 없는 숙소도 조회할 수 있지만 청구는 할 수 없습니다.</p>}
+     {query.trim()&&<p className="muted">숙소 검색 {searchResults.length}곳 · 배송리스트에 없는 숙소는 조회만 가능합니다.</p>}
+     {compact(query).length>=2&&<section className="settlement-work-search" aria-label="실제 작업내역 주소 검색 결과">
+      <h4>작업내역 주소 검색 {workSearchLoading?'· 조회 중…':'· '+workSearchRows.length+'건'}</h4>
+      <p className="muted">전체 작업 기간에서 찾습니다. 오늘 배송리스트에 없어도 기록을 확인할 수 있습니다.</p>
+      {workSearchError&&<p role="alert" className="settlement-error">작업내역 검색 오류: {workSearchError}</p>}
+      {!workSearchLoading&&!workSearchError&&!workSearchRows.length&&<p className="muted">일치하는 작업내역이 없습니다.</p>}
+      {!!workSearchRows.length&&<div className="settlement-work-search-results">
+       {workSearchRows.map(entry=>{
+        const room=rooms.find(item=>item.id===entry.delivery_address_id);
+        return <div key={entry.id} className="settlement-work-search-item">
+         <strong>{new Date(entry.created_at).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'})} · {entry.address}</strong>
+         <small>이불 {entry.duvet} · 수건 소 {entry.small} · 대 {entry.large} · {room?'숙소 연결: '+room.room_name:entry.delivery_address_id?'연결된 숙소 주소록 확인 필요':'숙소 ID 미연결 · 과거 기록'}</small>
+         {room&&<button type="button" onClick={()=>choose(room.id)}>연결된 숙소 확인</button>}
+        </div>;
+       })}
+      </div>}
+      {workSearchRows.length>=120&&<small className="muted">최신 120건까지만 표시됩니다. 검색어를 더 구체적으로 입력해 주세요.</small>}
+     </section>}
     <div className="settlement-room-list">
      {searchResults.map(room=>{
       const selectedNow=selectedRoomId===room.id;
