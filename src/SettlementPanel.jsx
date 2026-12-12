@@ -3,6 +3,7 @@ import {suggestedUnlinkedEntries,searchUnlinkedEntries} from './settlementCandid
 import {matchingSettlementRooms,possiblyDuplicateRoomIds,todaySettlementWorkRooms} from './settlementRoomSearch.js';
 import {compact} from './deliveryAddresses.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
+import {uniqueHistoricalRoomCandidates,pendingSettlementWorkRooms} from './settlementPendingWork.js';
 
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
@@ -27,6 +28,34 @@ async function loadLegacyRows(db,day){
  return collected;
 }
 
+// Laundry is entered between deliveries, often before the selected delivery day.
+async function loadLinkedWorkRows(db,day){
+ const rows=[];
+ for(let offset=0;offset<10000;offset+=1000){
+  const {data,error}=await db.from('entries')
+   .select('id,address,duvet,small,large,created_at,delivery_address_id')
+   .not('delivery_address_id','is',null)
+   .gte('created_at',isoDaysBefore(day,60)+'T00:00:00+09:00')
+   .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00')
+   .order('created_at',{ascending:false}).order('id',{ascending:false})
+   .range(offset,offset+999);
+  if(error)throw error;
+  rows.push(...(data||[]));
+  if(!data||data.length<1000)break;
+ }
+ return rows;
+}
+async function loadChargeWorkLocks(db){
+ const rows=[];
+ for(let offset=0;offset<20000;offset+=1000){
+  const {data,error}=await db.from('settlement_charge_entries')
+   .select('entry_id').order('entry_id').range(offset,offset+999);
+  if(error)throw error;
+  rows.push(...(data||[]));
+  if(!data||data.length<1000)break;
+ }
+ return rows;
+}
 // Owner-only links are paged to avoid silently omitting old completed records.
 async function loadPriorCompleted(db){
  const rows=[];
@@ -59,6 +88,8 @@ export default function SettlementPanel({db,session}){
  const[pricing,setPricing]=useState([]);
  const[accounts,setAccounts]=useState([]);
  const[dailyEntries,setDailyEntries]=useState([]);
+ const[pendingLinkedWork,setPendingLinkedWork]=useState([]);
+ const[completedWorkIds,setCompletedWorkIds]=useState([]);
  const[deliveryTargetIds,setDeliveryTargetIds]=useState([]);
  const[targetError,setTargetError]=useState('');
  const[targetMissing,setTargetMissing]=useState(0);
@@ -113,10 +144,17 @@ export default function SettlementPanel({db,session}){
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
  const dailyRoomIds=new Set(dailyEntries.map(entry=>entry.delivery_address_id).filter(Boolean));
  const targetRoomIds=new Set(deliveryTargetIds);
- const recordedTargetCount=deliveryTargetIds.filter(id=>dailyRoomIds.has(id)).length;
- const matchedTodayRooms=useMemo(()=>todaySettlementWorkRooms(
-  rooms,hostMap,deliveryTargetIds,dailyEntries,query,dayLedger
- ),[rooms,hostMap,deliveryTargetIds,dailyEntries,query,dayLedger]);
+ const legacyCandidateCounts=useMemo(()=>uniqueHistoricalRoomCandidates(
+  rooms,recentUnlinked,completedWorkIds
+ ),[rooms,recentUnlinked,completedWorkIds]);
+ const pendingDeliveryRooms=useMemo(()=>pendingSettlementWorkRooms(
+  rooms,hostMap,deliveryTargetIds,pendingLinkedWork,completedWorkIds,
+  legacyCandidateCounts,query,dayLedger
+ ),[rooms,hostMap,deliveryTargetIds,pendingLinkedWork,completedWorkIds,
+    legacyCandidateCounts,query,dayLedger]);
+ const completedWorkIdSet=new Set(completedWorkIds);
+ const recordedTargetCount=new Set(pendingLinkedWork.filter(e=>!completedWorkIdSet.has(e.id))
+  .map(e=>e.delivery_address_id).filter(id=>targetRoomIds.has(id))).size;
  const mismatchedTodayWork=useMemo(()=>unmatchedDailyWork(dailyEntries,rooms,hostMap,deliveryTargetIds),
   [dailyEntries,rooms,hostMap,deliveryTargetIds]);
  const waitingForOne= !settlementReady(day,new Date(nowTick));
@@ -186,7 +224,8 @@ export default function SettlementPanel({db,session}){
    const [{data:roomData,error:roomError},{data:hostData,error:hostError},
      {data:modeData,error:modeError},{data:accData,error:accError},
      {data:dayData,error:dayError},{data:dailyData,error:dailyError},
-     {data:linkData,error:linkError},{data:priceData,error:priceError},legacyData]=await Promise.all([
+     {data:linkData,error:linkError},{data:priceData,error:priceError},
+     legacyData,linkedWorkData,chargeLocks,priorLocks]=await Promise.all([
      db.from('delivery_address_directory').select('id,source,active,alias,room_name,building_address,display_address').order('room_name').limit(5000),
      db.from('settlement_host_map').select('room_id,host_id,host_name').limit(5000),
      db.from('settlement_room_modes').select('room_id,separate_balance').limit(5000),
@@ -196,13 +235,20 @@ export default function SettlementPanel({db,session}){
        .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00').limit(5000),
      db.from('settlement_shared_room_accounts').select('room_id,primary_room_id').limit(5000),
      db.from('settlement_room_pricing').select('room_id,recurring_discount').limit(5000),
-     loadLegacyRows(db,day)
+     loadLegacyRows(db,day),
+     loadLinkedWorkRows(db,day),
+     loadChargeWorkLocks(db),
+     loadPriorCompleted(db)
    ]);
    const e=roomError||hostError||modeError||accError||dayError||dailyError||linkError||priceError;
    if(e)throw e;
    setRooms(roomData||[]);setHostMap(hostData||[]);setModes(modeData||[]);
    setAccounts(accData||[]);setDayLedger(dayData||[]);setDailyEntries(dailyData||[]);
    setSharedLinks(linkData||[]);setPricing(priceData||[]);setRecentUnlinked(legacyData);
+   setPendingLinkedWork(linkedWorkData);
+   setCompletedWorkIds([...new Set([
+    ...chargeLocks.map(x=>x.entry_id),...priorLocks.map(x=>x.entry_id)
+   ])]);
    setWorkReadAt(Date.now());
    lastWorkPollRef.current=Date.now();
   }catch(e){setError(e.message||'정산 목록을 불러오지 못했습니다');setDailyEntries([]);setRecentUnlinked([]);}
