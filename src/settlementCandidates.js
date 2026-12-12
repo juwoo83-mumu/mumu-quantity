@@ -29,5 +29,5 @@ export function suggestedUnlinkedEntries(entries,room,rooms){
 export function searchUnlinkedEntries(entries,query){
  const term=compact(query);
  if(term.length<2)return [];
- return entries.filter(entry=>!entry.delivery_address_id&&compact(entry.address).includes(term)).slice(0,40);
+ return entries.filter(entry=>!entry.delivery_address_id&&compact(entry.address).includes(term)).slice(0,120);
 }
