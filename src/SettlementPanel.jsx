@@ -67,7 +67,7 @@ export default function SettlementPanel({db,session}){
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
  const canCharge=!!selected&&isCompleted&&planExists&&isInitialized&&current?.revenue_category!=='unclassified'&&!billed&&estimated>0;
  const availableEntries=entries.filter(x=>!billedEntries.includes(x.id));
- const lastCharge=accountLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId&&row.delivery_date===day);
+ const lastCharge=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const copyText=lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'';
 
  async function load(){
@@ -133,7 +133,8 @@ export default function SettlementPanel({db,session}){
    if(e)throw e;
    setNotice(success);
    setRefresh(v=>v+1);
-  }catch(e){setError(e.message||'저장에 실패했습니다');}
+   return true;
+  }catch(e){setError(e.message||'저장에 실패했습니다');return false;}
   finally{setBusy(false);}
  }
  function initialize(e){
@@ -142,19 +143,21 @@ export default function SettlementPanel({db,session}){
   if(!window.confirm('초기 잔액 '+krw(n)+'을(를) 등록할까요? 이후에는 수정하지 않고 충전·조정 이력으로 관리합니다.'))return;
   act('settlement_initialize',{p_room_id:selected.id,p_balance:n},'초기 잔액을 등록했습니다');
  }
- function addTopup(e){
+ async function addTopup(e){
   e.preventDefault();const n=amount(topUpInput);
   if(n===null||n<=0){setError('충전금은 0원보다 큰 금액으로 입력해 주세요');return;}
   if(!window.confirm(krw(n)+'을(를) 충전금으로 추가할까요? 충전금은 매출에 포함하지 않습니다.'))return;
-  act('settlement_add_funds',{p_room_id:selected.id,p_amount:n,p_note:topUpNote},'충전금이 반영되었습니다');
-  setTopUpInput('');setTopUpNote('');
+  if(await act('settlement_add_funds',{p_room_id:selected.id,p_amount:n,p_note:topUpNote},'충전금이 반영되었습니다')){
+   setTopUpInput('');setTopUpNote('');
+  }
  }
- function adjust(e){
+ async function adjust(e){
   e.preventDefault();const n=amount(adjustInput);
   if(n===null||n===0||adjustNote.trim().length<4){setError('조정 금액과 4글자 이상의 사유를 입력하세요');return;}
   if(!window.confirm('잔액 조정 '+krw(n)+'을(를) 이력에 기록할까요?'))return;
-  act('settlement_adjust',{p_room_id:selected.id,p_signed_amount:n,p_note:adjustNote},'조정 이력을 등록했습니다');
-  setAdjustInput('');setAdjustNote('');setShowAdjust(false);
+  if(await act('settlement_adjust',{p_room_id:selected.id,p_signed_amount:n,p_note:adjustNote},'조정 이력을 등록했습니다')){
+   setAdjustInput('');setAdjustNote('');setShowAdjust(false);
+  }
  }
  function setScope(value){
   if(!selected)return;
@@ -173,17 +176,18 @@ export default function SettlementPanel({db,session}){
   if(!window.confirm('이 숙소의 '+day+' 청구 '+krw(-Number(billed.signed_amount))+'을(를) 환불 처리할까요? 원래 청구는 이력에 남습니다.'))return;
   act('settlement_refund_charge',{p_charge_id:billed.id,p_note:note},'청구 취소와 잔액 복구를 기록했습니다.');
  }
- function charge(e){
+ async function charge(e){
   e.preventDefault();
   if(!canCharge){setError('배송완료·초기 잔액·청구 수량을 확인해 주세요');return;}
   if(!chosenEntryIds.length&&chargeNote.trim().length<4){setError('수량을 직접 입력한 경우 확인 사유를 4글자 이상 작성해 주세요');return;}
   const note='배송일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated);
   if(!window.confirm(note+'\n기존 잔액에서 차감하고 확정할까요? 같은 숙소·날짜는 중복 청구할 수 없습니다.'))return;
-  act('settlement_confirm_charge',{
+  if(await act('settlement_confirm_charge',{
     p_room_id:selected.id,p_day:day,p_entry_ids:chosenEntryIds,
     p_duvet:currentCounts.duvet,p_small:currentCounts.small,p_large:currentCounts.large,p_note:chargeNote
-  },'청구를 확정하고 고객 잔액에 반영했습니다');
-  setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');
+  },'청구를 확정하고 고객 잔액에 반영했습니다')){
+   setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');
+  }
  }
  async function copy(){
   if(!copyText){setError('먼저 해당 배송의 청구를 확정해 주세요');return;}
