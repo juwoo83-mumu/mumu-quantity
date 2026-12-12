@@ -280,3 +280,14 @@
 .settlement-revenue-bar.is-negative{background:#ecb2b2}
 .settlement-revenue-error{border:1px solid #d68d8d;background:#fff5f5;border-radius:9px;padding:10px;color:#991b1b}
 @media(max-width:760px){.settlement-revenue-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.settlement-revenue-heading button{width:100%}.settlement-revenue-bar-cell{min-width:76px}}
+
+/* Owner-only lookup of raw historical work entries, independent of billing targets. */
+.settlement-work-search{margin:10px 0 16px;border:1px solid #cbdff0;background:#f6fbff;border-radius:11px;padding:12px;min-width:0}
+.settlement-work-search h4{margin:0 0 5px;font-size:15px;color:#153d62}
+.settlement-work-search>p{font-size:12px;margin:6px 0 10px;line-height:1.5}
+.settlement-work-search-results{max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:7px}
+.settlement-work-search-item{display:flex;flex-direction:column;align-items:flex-start;gap:5px;background:#fff;padding:10px;border:1px solid #d9e6f2;border-radius:8px;min-width:0}
+.settlement-work-search-item strong{font-size:13px;overflow-wrap:anywhere;line-height:1.4}
+.settlement-work-search-item small{font-size:12px;line-height:1.4;color:#46566b;overflow-wrap:anywhere}
+.settlement-work-search-item button{font-size:12px;padding:7px 10px;background:#eaf5ff;color:#174d7a;border:1px solid #bdd8f1;border-radius:7px}
+.settlement-work-search-item button:hover{background:#d8ecfc}
