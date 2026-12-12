@@ -24,7 +24,7 @@ test('charge still saves invoice and all selected entries, and gets an owner-onl
  assert.match(sql,/if not public\.is_owner\(\)/);
  assert.match(sql,/time '13:00'/);
  assert.match(sql,/이미 청구에 사용된 수량 기록입니다/);
- assert.match(ui,/db\.rpc\('settlement_confirm_charge'/);
+ assert.match(ui,/db\.rpc\('settlement_confirm_charge_adjusted'/);
  assert.match(ui,/db\.rpc\('settlement_get_receipt'/);
  assert.match(ui,/setConfirmedReceipt\(\{roomId,day:chargeDay,text\}\)/);
  assert.match(ui,/disabled=\{!confirmedCopyText\} onClick=\{copy\}/);
