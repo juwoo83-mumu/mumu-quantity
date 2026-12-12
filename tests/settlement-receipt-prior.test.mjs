@@ -8,10 +8,11 @@ const panel=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'
 
 test('customer receipt is based on confirmed charge and authoritative post-charge balance',()=>{
  assert.match(panel,/db\.rpc\('settlement_confirm_charge'/);
- assert.match(panel,/db\.from\('settlement_ledger'\)\.select\('id,entry_type,duvet,small,large,signed_amount'\)\.eq\('id',chargeId\)/);
- assert.match(panel,/db\.from\('settlement_balances'\)\.select\('balance'\)\.eq\('account_key',key\)/);
- assert.match(panel,/setConfirmedReceipt\(\{roomId,day:chargeDay,text:settlementCopyText\(posted,Number\(balance\.balance\)\)\}\)/);
- assert.match(panel,/copyText=localReceipt\|\|/);
+ assert.match(panel,/db\.rpc\('settlement_get_receipt'/);
+ assert.match(panel,/setConfirmedReceipt\(\{roomId,day:chargeDay,text\}\)/);
+ assert.match(panel,/copyText=confirmedCopyText\|\|previewText/);
+ const receiptSql=readFileSync(new URL('../sql/20261212_settlement_receipt_rpc.sql',import.meta.url),'utf8');
+ assert.match(receiptSql,/v_opening::numeric \+ coalesce\(sum\(l\.signed_amount\),0\)/);
  assert.equal(settlementCopyText({duvet:2,small:3,large:1},9100),'이불 1세트, 수건 소 3, 대 1, 잔액 9,100원\n입금 확인 부탁드려요');
 });
 
