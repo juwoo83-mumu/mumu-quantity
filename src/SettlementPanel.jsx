@@ -117,7 +117,7 @@ export default function SettlementPanel({db,session}){
    // A failed refresh does not erase the last valid accounting ledger.
    setSyncWarning('');
    try{
-    const syncResponse=await fetch('/api/shipping-addresses',{
+    const syncResponse=await fetch('/api/shipping-addresses?refresh=1',{
       headers:{Authorization:'Bearer '+session.access_token},cache:'no-store'
     });
     if(!syncResponse.ok)setSyncWarning('배송관리 숙소·호스트 정보가 갱신되지 않았습니다. 호스트 연결을 확인해 주세요.');
