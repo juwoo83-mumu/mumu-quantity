@@ -67,7 +67,7 @@ test('dedicated modules preserve separate KST feed and prior-day work API contra
  const panel=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
  assert.match(hooks,/export function useActualTodayEntries\(/);
  assert.match(hooks,/export function useSettlementWorkSearch\(/);
- assert.match(hooks,/db\.rpc\('settlement_search_work_entries'/);
+ assert.match(hooks,/\/api\/settlement-work-history\?q=/);
  assert.match(hooks,/\/api\/settlement-work-by-day\?date=/);
  assert.match(repo,/export async function loadLegacyRows\(/);
  assert.match(repo,/export async function loadLinkedWorkRows\(/);
