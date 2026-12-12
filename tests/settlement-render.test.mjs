@@ -9,7 +9,8 @@ import {createServer} from 'vite';
 test('owner settlement screen renders without a reference error',async()=>{
  const server=await createServer({
   configFile:false,
-  server:{middlewareMode:true},
+  optimizeDeps:{noDiscovery:true,include:[]},
+  server:{middlewareMode:true,preTransformRequests:false},
   appType:'custom'
  });
  try{
