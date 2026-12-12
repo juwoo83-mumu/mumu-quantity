@@ -38,7 +38,7 @@ test('unselected previous records are cleared separately only for the same lodgi
  const autoSql=readFileSync(new URL('../sql/20261212_settlement_prior_auto_complete.sql',import.meta.url),'utf8');
  assert.match(autoSql,/e\.delivery_address_id=p_room_id or/);
  assert.match(autoSql,/having count\(distinct id\)=1/);
- assert.match(panel,/이전 미정산 내역은 별도 청구 없이 완료 처리됩니다/);
+ assert.match(panel,/오늘 날짜에 등록한 작업을 선택한 경우 같은 숙소의 이전 미정산 내역을 별도 청구 없이 완료 처리/);
 });
 
 test('linked room work records retain their lodging ID for correct labels',()=>{
