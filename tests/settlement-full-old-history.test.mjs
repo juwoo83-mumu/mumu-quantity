@@ -112,6 +112,6 @@ test('global and room old-search use one history hook; billed room still display
 test('completed past entries are excluded from direct charge candidates, still visible in history',()=>{
  assert.match(panel,/\.filter\(row=>isWorkWithinSettlementWindow\(row,day\)/);
  assert.match(panel,/&&\!completedWorkIdSet\.has\(row\.id\)/);
- assert.match(views,/completedIds\.has\(entry\.id\)/);
+ assert.match(views,/finishedWorkIds\.has\(entry\.id\)/);
  assert.match(views,/isWorkWithinSettlementWindow\(entry,day\)/);
 });
