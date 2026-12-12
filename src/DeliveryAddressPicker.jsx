@@ -2,12 +2,16 @@ import React,{useEffect,useMemo,useState} from 'react';
 
 import {SPECIAL,compact,roomConfirmation,specialFromInput,matchingRooms} from './deliveryAddresses.js';
 
-export default function DeliveryAddressPicker({accessToken,selected,onSelect,currentAddress}){
+export default function DeliveryAddressPicker({accessToken,selected,onSelect,currentAddress,resetSignal=0}){
  const[rooms,setRooms]=useState(SPECIAL);
  const[query,setQuery]=useState('');
  const[state,setState]=useState('loading');
  const[message,setMessage]=useState('');
  const[refreshKey,setRefreshKey]=useState(0);
+
+ // A confirmed save or edit clears the *internal* search text as well as the parent form.
+ // Avoid resetting on each unselect: typing a new query also calls onSelect(null).
+ useEffect(()=>{setQuery('');},[resetSignal]);
 
  useEffect(()=>{
   if(!accessToken)return;
