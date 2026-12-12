@@ -58,7 +58,7 @@ test('only owner can change groups, recurring prices and issue adjusted charges'
  assert.match(sql,/if not public\.is_owner\(\)/);
  assert.match(sql,/using \(\(select public\.is_owner\(\)\)\)/);
  assert.match(ui,/db\.rpc\('settlement_confirm_charge_adjusted'/);
- assert.match(ui,/db\.rpc\('settlement_link_shared_room'/);
+ assert.match(ui,/act\('settlement_link_shared_room'/);
  assert.match(ui,/숙소별 잔액 관리/);
  assert.match(ui,/선택 숙소 연결/);
  assert.match(ui,/매회 할인액 저장/);
