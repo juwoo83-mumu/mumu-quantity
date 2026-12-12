@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
-import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom} from './settlementCandidates.js';
+import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom,isWorkWithinSettlementWindow} from './settlementCandidates.js';
 import {matchingSettlementRooms,possiblyDuplicateRoomIds} from './settlementRoomSearch.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
 import {uniqueHistoricalRoomCandidates,pendingSettlementWorkRooms} from './settlementPendingWork.js';
@@ -9,7 +9,7 @@ import {loadLegacyRows,loadLinkedWorkRows,loadChargeWorkLocks,loadPriorCompleted
 import {useActualTodayEntries,useSettlementWorkSearch} from './useSettlementWorkFeeds.js';
 import {useSettlementRoomWork} from './useSettlementRoomWork.js';
 import {settlementSelectableEntries} from './settlementSelectableEntries.js';
-import {ActualTodayWorkSection,HistoricalWorkSearchSection} from './SettlementWorkSections.jsx';
+import {ActualTodayWorkSection,HistoricalWorkSearchSection,RoomOldWorkHistorySearch} from './SettlementWorkSections.jsx';
 import {workSelectionStatus} from './settlementWorkSelection.js';
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
@@ -82,8 +82,12 @@ export default function SettlementPanel({db,session}){
  const selectedRoomWork=useSettlementRoomWork(session?.access_token,selectedRoomId,day,refresh);
  const {actualTodayEntries,actualTodayLoading,actualTodayError,actualTodayReadAt}=
   useActualTodayEntries(db,session?.access_token,refresh,workDate);
- const {workSearchRows,workSearchLoading,workSearchError}=
+ const {workSearchRows,workSearchCompletedIds,workSearchTruncated,workSearchLoading,workSearchError}=
   useSettlementWorkSearch(db,session?.access_token,refresh,query);
+ const {workSearchRows:legacySearchRows,workSearchCompletedIds:legacySearchCompletedIds,
+  workSearchTruncated:legacySearchTruncated,workSearchLoading:legacySearchLoading,
+  workSearchError:legacySearchError}=
+  useSettlementWorkSearch(db,session?.access_token,refresh,legacyQuery);
  const[showAdjust,setShowAdjust]=useState(false);
  const selected=rooms.find(room=>room.id===selectedRoomId);
  const host=hostMap.find(row=>row.room_id===selectedRoomId);
@@ -96,6 +100,9 @@ export default function SettlementPanel({db,session}){
  const roomDiscount=Number(pricing.find(row=>row.room_id===selectedRoomId)?.recurring_discount||0);
  const current=accounts.find(row=>row.account_key===accountKey);
  const hasHostMapping=selected?.source==='special'||!!host?.host_id||!!linkForSelected;
+ const sameHostOtherRooms=selected&&host?.host_id
+  ?rooms.filter(room=>room.id!==selected.id&&room.source==='dispatch'&&room.active!==false
+   &&hostMap.some(link=>link.room_id===room.id&&link.host_id===host.host_id)):[];
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
   const targetRoomIds=new Set(deliveryTargetIds);
  const legacyCandidateCounts=useMemo(()=>uniqueHistoricalRoomCandidates(
@@ -106,7 +113,10 @@ export default function SettlementPanel({db,session}){
   legacyCandidateCounts,query,dayLedger
  ),[rooms,hostMap,deliveryTargetIds,pendingLinkedWork,completedWorkIds,
     legacyCandidateCounts,query,dayLedger]);
- const completedWorkIdSet=new Set(completedWorkIds);
+ const completedWorkIdSet=new Set([
+  ...completedWorkIds,...selectedRoomWork.completedEntryIds,
+  ...workSearchCompletedIds,...legacySearchCompletedIds
+ ]);
  const actualToday=workDate;
  const matchingActualToday=useMemo(()=>filterActuallyRegisteredToday(actualTodayEntries,rooms,query),
   [actualTodayEntries,rooms,query]);
@@ -119,13 +129,20 @@ export default function SettlementPanel({db,session}){
  const billed=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const refunded=!!billed&&dayLedger.some(row=>row.entry_type==='refund'&&row.reversal_of===billed.id);
  const charges=dayLedger.filter(row=>row.entry_type==='charge');
- const workSelectionContext={day,rooms,targetRoomIds,completedWorkIdSet,charges};
+ const workSelectionContext={day,rooms,hostMap,targetRoomIds,completedWorkIdSet,charges};
  const eligibleRevenue=revenueFromLedger(dayLedger);
  const suggestedEntries=useMemo(()=>suggestedUnlinkedEntries(recentUnlinked,selected,rooms),
   [recentUnlinked,selectedRoomId,rooms]);
- const foundEntries=useMemo(()=>legacyWorkForRoom(
-   searchUnlinkedEntries(recentUnlinked,legacyQuery),selected,rooms
-  ),[recentUnlinked,legacyQuery,selectedRoomId,rooms]);
+ const legacyRoomHistory=useMemo(()=>legacyWorkForRoom(legacySearchRows,selected,rooms),
+  [legacySearchRows,selectedRoomId,rooms]);
+ const foundEntries=useMemo(()=>{
+  const recent=searchUnlinkedEntries(recentUnlinked,legacyQuery);
+  return legacyWorkForRoom([...new Map([...legacySearchRows,...recent]
+   .map(row=>[row.id,row])).values()],selected,rooms)
+   .filter(row=>isWorkWithinSettlementWindow(row,day)
+    &&!completedWorkIdSet.has(row.id));
+ },[legacySearchRows,recentUnlinked,legacyQuery,selectedRoomId,rooms,day,
+  completedWorkIds,legacySearchCompletedIds,workSearchCompletedIds,selectedRoomWork.completedEntryIds]);
  const suggestionIds=new Set(suggestedEntries.map(row=>row.id));
  const availableEntries=useMemo(()=>{
   const selectedHistorical=legacyWorkForRoom(
@@ -136,12 +153,14 @@ export default function SettlementPanel({db,session}){
     ||uniqueLegacyRoomForEntry(row,rooms)?.id===selectedRoomId));
   return settlementSelectableEntries({
    entries,serverRoomEntries:selectedRoomWork.rows,suggestedEntries,foundEntries,
-   selectedHistorical,selectedDirect,billedEntries,completedWorkIds,
+   selectedHistorical,selectedDirect,billedEntries,
+   completedWorkIds:[...completedWorkIds,...workSearchCompletedIds,...legacySearchCompletedIds],
    serverCompletedIds:selectedRoomWork.completedEntryIds
   });
  },[entries,selectedRoomWork.rows,selectedRoomWork.completedEntryIds,
    suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries,
-   completedWorkIds,selectedRoomId,rooms,directPickedWorks]);
+   completedWorkIds,workSearchCompletedIds,legacySearchCompletedIds,
+   selectedRoomId,rooms,directPickedWorks]);
  const currentCounts=useMemo(()=>{
   if(!chosenEntryIds.length)return {duvet:countValue(counts.duvet),small:countValue(counts.small),large:countValue(counts.large)};
   const chosen=new Set(chosenEntryIds);
@@ -518,6 +537,7 @@ export default function SettlementPanel({db,session}){
   <HistoricalWorkSearchSection
    query={query} workSearchLoading={workSearchLoading}
    workSearchRows={workSearchRows} workSearchError={workSearchError}
+   workSearchCompletedIds={workSearchCompletedIds} workSearchTruncated={workSearchTruncated}
    showAllWorkSearch={showAllWorkSearch} onToggleAll={()=>setShowAllWorkSearch(v=>!v)}
    selectionContext={workSelectionContext} onSelect={selectFromAddressSearch}
    disabled={busy||loading}
