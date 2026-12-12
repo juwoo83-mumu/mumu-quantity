@@ -1,6 +1,6 @@
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useState,useRef} from 'react';
 import {suggestedUnlinkedEntries,searchUnlinkedEntries} from './settlementCandidates.js';
-import {matchingSettlementRooms,possiblyDuplicateRoomIds} from './settlementRoomSearch.js';
+import {matchingSettlementRooms,possiblyDuplicateRoomIds,todaySettlementWorkRooms} from './settlementRoomSearch.js';
 import {compact} from './deliveryAddresses.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
 
@@ -66,6 +66,8 @@ export default function SettlementPanel({db,session}){
  const[legacyQuery,setLegacyQuery]=useState('');
  const[nowTick,setNowTick]=useState(Date.now());
  const[dayLedger,setDayLedger]=useState([]);
+ const[workReadAt,setWorkReadAt]=useState(null);
+ const lastWorkPollRef=useRef(0);
  const[accountLedger,setAccountLedger]=useState([]);
  const[entries,setEntries]=useState([]);
  const[billedEntries,setBilledEntries]=useState([]);
@@ -112,8 +114,9 @@ export default function SettlementPanel({db,session}){
  const dailyRoomIds=new Set(dailyEntries.map(entry=>entry.delivery_address_id).filter(Boolean));
  const targetRoomIds=new Set(deliveryTargetIds);
  const recordedTargetCount=deliveryTargetIds.filter(id=>dailyRoomIds.has(id)).length;
- const matchedTodayRooms=rooms.filter(room=>targetRoomIds.has(room.id)&&dailyRoomIds.has(room.id))
-  .sort((a,b)=>String(a.room_name).localeCompare(String(b.room_name),'ko'));
+ const matchedTodayRooms=useMemo(()=>todaySettlementWorkRooms(
+  rooms,hostMap,deliveryTargetIds,dailyEntries,query,dayLedger
+ ),[rooms,hostMap,deliveryTargetIds,dailyEntries,query,dayLedger]);
  const mismatchedTodayWork=useMemo(()=>unmatchedDailyWork(dailyEntries,rooms,hostMap,deliveryTargetIds),
   [dailyEntries,rooms,hostMap,deliveryTargetIds]);
  const waitingForOne= !settlementReady(day,new Date(nowTick));
@@ -200,10 +203,36 @@ export default function SettlementPanel({db,session}){
    setRooms(roomData||[]);setHostMap(hostData||[]);setModes(modeData||[]);
    setAccounts(accData||[]);setDayLedger(dayData||[]);setDailyEntries(dailyData||[]);
    setSharedLinks(linkData||[]);setPricing(priceData||[]);setRecentUnlinked(legacyData);
+   setWorkReadAt(Date.now());
+   lastWorkPollRef.current=Date.now();
   }catch(e){setError(e.message||'정산 목록을 불러오지 못했습니다');setDailyEntries([]);setRecentUnlinked([]);}
   finally{setLoading(false);}
  }
  useEffect(()=>{if(session?.access_token)load();},[day,refresh,session?.access_token]);
+ // Workers enter quantities after the owner opens this tab. Refresh the day's
+ // work automatically, without altering the dispatch target snapshot or ledger.
+ useEffect(()=>{
+  if(!db||!session?.access_token)return;
+  let active=true;
+  lastWorkPollRef.current=Date.now();
+  const refreshWork=async()=>{
+   if(!active||document.visibilityState!=='visible'
+     ||Date.now()-lastWorkPollRef.current<45000)return;
+   lastWorkPollRef.current=Date.now();
+   const {data,error:workError}=await db.from('entries')
+    .select('id,address,duvet,small,large,created_at,delivery_address_id')
+    .gte('created_at',day+'T00:00:00+09:00')
+    .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00').limit(5000);
+   if(!workError&&active){setDailyEntries(data||[]);setWorkReadAt(Date.now());}
+  };
+  const timer=window.setInterval(refreshWork,30000);
+  const onVisible=()=>{if(document.visibilityState==='visible')refreshWork();};
+  document.addEventListener('visibilitychange',onVisible);
+  window.addEventListener('focus',refreshWork);
+  return()=>{active=false;window.clearInterval(timer);
+   document.removeEventListener('visibilitychange',onVisible);
+   window.removeEventListener('focus',refreshWork);};
+ },[db,day,session?.access_token]);
  // Search actual work-entry history, not just the chosen day's delivery directory.
  // Server enforces owner-only access; addresses are normalized across all dates.
  useEffect(()=>{
@@ -438,6 +467,10 @@ export default function SettlementPanel({db,session}){
     <label>정산일 <input type="date" value={day} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{setSelectedRoomId('');setDay(e.target.value)}}/></label>
     <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>배송리스트 · 작업내역 새로고침</button>
    </div>
+   <label className="settlement-primary-search">오늘 작업 및 정산 숙소 찾기
+    <input type="search" placeholder="예: 종로244 / 마른내로 / 호스트 이름" value={query} onChange={e=>setQuery(e.target.value)}/>
+   </label>
+   <small className="muted">공백 없이 검색해도 됩니다. 오늘 작업이 있는 숙소가 아래에 먼저 표시됩니다.{workReadAt?' · 수량 확인 '+new Date(workReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</small>
   </div>
   <div className="settlement-summary">
    <div><small>배송리스트 정산대상</small><strong>{deliveryTargetIds.length.toLocaleString('ko-KR')}곳</strong><small>대상 중 수량등록 연결 {recordedTargetCount}곳 / 미연결 작업 {dailyEntries.filter(row=>!row.delivery_address_id).length}건</small></div>
@@ -450,20 +483,16 @@ export default function SettlementPanel({db,session}){
   {syncWarning&&<p className="settlement-warning" role="status">{syncWarning}</p>}
   {error&&<p className="settlement-error" role="alert">{error}</p>}
   {notice&&<p className="settlement-success" role="status">{notice}</p>}
-  {matchedTodayRooms.length>0&&<section className="settlement-today-matched">
-   <h3>{day} 작업이 등록된 정산 대상 · {matchedTodayRooms.length}곳</h3>
-   <div className="settlement-today-chips">
-    {matchedTodayRooms.map(room=>{
-     const work=dailyEntries.filter(e=>e.delivery_address_id===room.id);
-     return <button key={room.id} type="button"
-      disabled={loading||busy}
-      onClick={()=>choose(room.id)}>
-      <strong>{room.room_name}</strong>
-      <small>작업 {work.length}건 · 이불 {work.reduce((sum,e)=>sum+(Number(e.duvet)||0),0)}개</small>
-     </button>;
-    })}
-   </div>
-  </section>}
+  <section className="settlement-today-matched" aria-label="오늘 등록된 작업이 있는 정산 숙소">
+   <h3>{day} 오늘 작업 등록 숙소 · {matchedTodayRooms.length}곳{query.trim()?' (검색 결과)':''}</h3>
+   {matchedTodayRooms.length?<div className="settlement-today-chips">
+    {matchedTodayRooms.map(room=><button key={room.id} type="button"
+     disabled={loading||busy} onClick={()=>choose(room.id)}>
+     <strong>{room.room_name}</strong>
+     <small>작업 {room.workCount}건 · 이불 {room.duvet}개 · 수건 소 {room.small}개 / 대 {room.large}개</small>
+    </button>)}
+   </div>:<p className="muted">{loading?'작업내역 확인 중…':query.trim()?'검색어와 일치하는 오늘 작업 숙소가 없습니다. 아래 정산 대상 숙소 검색 및 전체 작업내역을 확인해 주세요.':'선택한 날짜의 등록된 작업이 배송리스트에 아직 없습니다.'}</p>}
+  </section>
   {mismatchedTodayWork.length>0&&<section className="settlement-unmatched-work" aria-label="정산 배송리스트와 연결되지 않은 작업">
    <div className="settlement-unmatched-heading">
     <h3>{day} 배송리스트와 연결되지 않은 오늘 작업 · {mismatchedTodayWork.length}건</h3>
@@ -486,7 +515,7 @@ export default function SettlementPanel({db,session}){
   <div className="settlement-layout">
    <section className="settlement-rooms">
     <h3>{day} 배송리스트 · 정산대상 숙소</h3>
-    <input type="search" placeholder="호스트·숙소·주소 검색 (띄어쓰기 무관: 마른내로2길3)" value={query} onChange={e=>setQuery(e.target.value)}/>
+    <p className="muted">상단 검색창에서 숙소·주소를 검색할 수 있습니다. 오늘 수량이 있는 숙소는 상단에 먼저 표시됩니다.</p>
      {query.trim()&&<p className="muted">숙소 검색 {searchResults.length}곳 · 배송리스트에 없는 숙소는 조회만 가능합니다.</p>}
      {compact(query).length>=2&&<section className="settlement-work-search" aria-label="실제 작업내역 주소 검색 결과">
       <h4>작업내역 주소 검색 {workSearchLoading?'· 조회 중…':'· '+workSearchRows.length+'건'}</h4>
