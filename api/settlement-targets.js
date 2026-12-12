@@ -40,7 +40,7 @@ export default async function handler(req,res){
    headers['x-vercel-protection-bypass']=process.env.DISPATCH_VERCEL_BYPASS_TOKEN;
   let response;
   try{
-   response=await fetch(endpoint,{method:'GET',headers,redirect:'error',signal:AbortSignal.timeout(12000)});
+   response=await fetch(endpoint,{method:'GET',headers,redirect:'error',signal:AbortSignal.timeout(9000)});
   }catch{throw new Error('배송관리의 당일 배송리스트를 가져오지 못했습니다.');}
   if(!response.ok){
    if(response.status===400)throw new Error('선택 날짜의 배송리스트 저장 이력을 확인해 주세요.');
