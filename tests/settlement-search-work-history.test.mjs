@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {compact} from '../src/deliveryAddresses.js';
+import {matchingSettlementRooms} from '../src/settlementRoomSearch.js';
+
+const sql=readFileSync(new URL('../sql/20261212_search_actual_settlement_work_history.sql',import.meta.url),'utf8');
+const ui=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
+
+test('marne address searches match whitespace-variant historic work',()=>{
+ const spellings=['마른내로2길3','마른내로 2길 3','마른내로2길 3, 401','마른내로 2길 3 에린4층'];
+ assert.equal(compact(spellings[0]),compact(spellings[1]));
+ assert.ok(compact(spellings[2]).includes(compact('마른내로2길3')));
+ assert.ok(compact(spellings[3]).includes(compact('마른내로2길3')));
+});
+
+test('directory-only search cannot substitute for actual work entry search',()=>{
+ const rooms=[{id:'roomA',source:'dispatch',active:true,alias:'파란대문',room_name:'파란대문',display_address:'파란대문',building_address:'서울시 종로구 다른길'}];
+ assert.equal(matchingSettlementRooms(rooms,[],['roomA'],'마른내로2길3',[]).length,0);
+ assert.match(sql,/from public\.entries e/);
+ assert.match(sql,/public\.settlement_address_key\(e\.address\) like/);
+ assert.match(sql,/order by e\.created_at desc/);
+ assert.doesNotMatch(sql,/settlement_delivery_targets/);
+});
+
+test('work history search is owner-only, read-only, all dates, and bounded',()=>{
+ assert.match(sql,/if not public\.is_owner\(\) then/);
+ assert.match(sql,/returns table\(/);
+ assert.match(sql,/security definer/);
+ assert.match(sql,/limit least\(greatest\(coalesce\(p_limit,120\),1\),200\)/);
+ assert.match(sql,/revoke execute on function public\.settlement_search_work_entries\(text,integer\)/);
+ assert.doesNotMatch(sql,/insert into|delete from|update public\./i);
+});
+
+test('settlement main search displays actual raw entries even if room is unlinked or date is old',()=>{
+ assert.match(ui,/db\.rpc\('settlement_search_work_entries'/);
+ assert.match(ui,/p_query:query,p_limit:120/);
+ assert.match(ui,/실제 작업내역 주소 검색 결과/);
+ assert.match(ui,/전체 작업 기간에서 찾습니다/);
+ assert.match(ui,/숙소 ID 미연결 · 과거 기록/);
+ assert.match(ui,/entry\.address/);
+ assert.match(ui,/entry\.duvet/);
+ assert.match(ui,/entry\.delivery_address_id/);
+ assert.match(ui,/연결된 숙소 확인/);
+});
+
+test('actual work search does not change eligibility for charging or room IDs',()=>{
+ assert.match(ui,/targetRoomIds\.has\(selected\.id\)/);
+ assert.match(ui,/db\.rpc\('settlement_confirm_charge_adjusted'|db\.rpc\('settlement_confirm_charge'/);
+ assert.doesNotMatch(sql,/update public\.entries|settlement_confirm_charge/);
+});
