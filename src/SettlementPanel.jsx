@@ -451,7 +451,10 @@ export default function SettlementPanel({db,session}){
       <strong>{selectedPaidBalance===null?'초기 잔액 미입력':krw(selectedPaidBalance)}</strong>
       <small>계정 {accountKey}</small>
      </div>
-     {!isInitialized?<form className="settlement-form" onSubmit={initialize}>
+     {!isInitialized&&linkForSelected?<div className="settlement-warning">
+      이 그룹의 대표 숙소에 초기 잔액이 등록되지 않았습니다.
+      <button type="button" disabled={busy} onClick={()=>choose(groupAnchor)}>대표 숙소에서 기존 잔액 등록하기</button>
+     </div>:!isInitialized?<form className="settlement-form" onSubmit={initialize}>
       <h4>첫 잔액 등록</h4>
       <label>기존 잔액 (원, 0 또는 음수도 가능)
        <input type="number" required value={initialInput} onChange={e=>setInitialInput(e.target.value)} placeholder="예: 100000"/>
