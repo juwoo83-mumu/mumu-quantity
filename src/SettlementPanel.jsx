@@ -31,6 +31,7 @@ export default function SettlementPanel({db,session}){
  const[loading,setLoading]=useState(false);
  const[busy,setBusy]=useState(false);
  const[error,setError]=useState('');
+ const[syncWarning,setSyncWarning]=useState('');
  const[notice,setNotice]=useState('');
  const[refresh,setRefresh]=useState(0);
  const[showAdjust,setShowAdjust]=useState(false);
@@ -39,6 +40,7 @@ export default function SettlementPanel({db,session}){
  const separate=modes.some(r=>r.room_id===selectedRoomId&&r.separate_balance);
  const accountKey=selected?(separate||!host?.host_id?'room:'+selected.id:'host:'+host.host_id):'';
  const current=accounts.find(row=>row.account_key===accountKey);
+ const hasHostMapping=selected?.source==='special'||!!host?.host_id;
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
  const dailyRoomIds=new Set(dailyEntries.map(entry=>entry.delivery_address_id).filter(Boolean));
  const billed=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
@@ -72,6 +74,15 @@ export default function SettlementPanel({db,session}){
  async function load(){
   setLoading(true);setError('');
   try{
+   // Fetch fresh host/room identities only; billing never requests dispatch completion.
+   // A failed refresh does not erase the last valid accounting ledger.
+   setSyncWarning('');
+   try{
+    const syncResponse=await fetch('/api/shipping-addresses',{
+      headers:{Authorization:'Bearer '+session.access_token},cache:'no-store'
+    });
+    if(!syncResponse.ok)setSyncWarning('배송관리 숙소·호스트 정보가 갱신되지 않았습니다. 호스트 연결을 확인해 주세요.');
+   }catch{setSyncWarning('배송관리 숙소·호스트 정보 갱신에 실패했습니다. 기존 정보를 표시합니다.');}
    const [{data:roomData,error:roomError},{data:hostData,error:hostError},
      {data:modeData,error:modeError},{data:accData,error:accError},
      {data:dayData,error:dayError},{data:dailyData,error:dailyError}]=await Promise.all([
@@ -203,6 +214,7 @@ export default function SettlementPanel({db,session}){
    <div><small>실매출 · 확정 청구 기준</small><strong>{krw(eligibleRevenue)}</strong></div>
   </div>
   {loading&&<p role="status">정산·배송완료 기록을 확인하고 있습니다…</p>}
+  {syncWarning&&<p className="settlement-warning" role="status">{syncWarning}</p>}
   {error&&<p className="settlement-error" role="alert">{error}</p>}
   {notice&&<p className="settlement-success" role="status">{notice}</p>}
   <div className="settlement-layout">
@@ -227,7 +239,7 @@ export default function SettlementPanel({db,session}){
     </div>
    </section>
    <section className="settlement-detail">
-    {!selected?<p className="muted">왼쪽에서 정산할 호스트·숙소를 선택해 주세요.</p>:<>
+    {!selected?<p className="muted">왼쪽에서 정산할 호스트·숙소를 선택해 주세요.</p>:!hasHostMapping?<p className="settlement-warning">이 숙소의 호스트 연결 정보가 아직 없습니다. 호스트별 잔액이 숙소별 잔액으로 잘못 생성되지 않도록 정산을 보류합니다. 주소록을 새로고침해 주세요.</p>:<>
      <h3>{selected.room_name}</h3>
      <p className="muted">{host?.host_name||'호스트 연결 확인 필요'} · {selected.building_address||'배송 주소 미등록'} · 숙소 ID {selected.id.slice(-8)}</p>
      <div className="settlement-field">
