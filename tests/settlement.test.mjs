@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {coverPrice,settlementCharge,settlementCopyText,revenueFromLedger} from '../src/settlementMath.js';
+
+test('cover unit billing follows existing owner work-entry rules',()=>{
+ for(const [qty,price] of [[0,0],[1,12000],[2,15000],[3,18000],[4,22000],[5,25000],[6,29000]])
+  assert.equal(coverPrice(qty),price,'cover '+qty);
+});
+test('towel-only adds 4,000 once per service',()=>{
+ assert.equal(settlementCharge({duvet:0,small:1,large:2}),4000+700+1800);
+ assert.equal(settlementCharge({duvet:2,small:1,large:2}),15000+700+1800);
+ assert.equal(settlementCharge({duvet:0,small:0,large:0}),0);
+});
+test('copy keeps familiar quantity + balance format',()=>{
+ assert.equal(settlementCopyText({duvet:2,small:5,large:3},32500),
+  '이불 1세트, 수건 소 5, 대 3, 잔액 32,500원');
+ assert.equal(settlementCopyText({duvet:1,small:0,large:2},-500),
+  '이불 0.5세트, 수건 대 2, 잔액 -500원\n입금 확인 부탁드려요');
+});
+test('charging is revenue; deposits and excluded SK/personal are not',()=>{
+ const rows=[
+  {entry_type:'charge',signed_amount:-15000,revenue_category:'airbnb'},
+  {entry_type:'topup',signed_amount:300000,revenue_category:'airbnb'},
+  {entry_type:'charge',signed_amount:-110000,revenue_category:'sk'},
+  {entry_type:'charge',signed_amount:-35000,revenue_category:'personal'},
+  {entry_type:'correction',signed_amount:10000,revenue_category:'airbnb'}
+ ];
+ assert.equal(revenueFromLedger(rows),15000);
+});
+test('invalid quantities cannot generate a charge',()=>{
+ assert.throws(()=>settlementCharge({duvet:-1,small:0,large:0}));
+ assert.throws(()=>settlementCharge({duvet:1.5,small:0,large:0}));
+});
