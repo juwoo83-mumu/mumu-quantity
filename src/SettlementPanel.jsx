@@ -3,7 +3,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
-const categories={airbnb:'에어비앤비 매출',sk:'SK 제외',personal:'개인고객 제외',other:'기타 제외'};
+const categories={unclassified:'미분류 · 실매출에서 제외',airbnb:'에어비앤비 매출',sk:'SK 제외',personal:'개인고객 제외',other:'기타 제외'};
 const isoDaysBefore=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10)};
 
 export default function SettlementPanel({db,session}){
@@ -43,6 +43,7 @@ export default function SettlementPanel({db,session}){
  const completedIds=new Set(completed);
  const isCompleted=!!selected&&completedIds.has(selected.id);
  const billed=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
+ const refunded=!!billed&&dayLedger.some(row=>row.entry_type==='refund'&&row.reversal_of===billed.id);
  const charges=dayLedger.filter(row=>row.entry_type==='charge');
  const eligibleRevenue=revenueFromLedger(dayLedger);
  const currentCounts=useMemo(()=>{
@@ -64,10 +65,10 @@ export default function SettlementPanel({db,session}){
  },[rooms,query,completed,hostMap]);
  const selectedPaidBalance=current?.balance===null||current?.balance===undefined?null:Number(current.balance);
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
- const canCharge=!!selected&&isCompleted&&planExists&&isInitialized&&!billed&&estimated>0;
+ const canCharge=!!selected&&isCompleted&&planExists&&isInitialized&&current?.revenue_category!=='unclassified'&&!billed&&estimated>0;
  const availableEntries=entries.filter(x=>!billedEntries.includes(x.id));
  const lastCharge=accountLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId&&row.delivery_date===day);
- const copyText=lastCharge&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'';
+ const copyText=lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'';
 
  async function load(){
   setLoading(true);setError('');
@@ -164,6 +165,14 @@ export default function SettlementPanel({db,session}){
   if(!selected)return;
   act('settlement_set_category',{p_room_id:selected.id,p_category:value},'매출 분류가 변경됐습니다');
  }
+ function refundCharge(){
+  if(!billed||refunded)return;
+  const note=window.prompt('확정 청구를 취소할 이유를 4글자 이상 입력해 주세요. 충전금과 달리 매출 집계에서도 차감됩니다.');
+  if(note===null)return;
+  if(note.trim().length<4){setError('취소 사유를 4글자 이상 작성해 주세요');return;}
+  if(!window.confirm('이 숙소의 '+day+' 청구 '+krw(-Number(billed.signed_amount))+'을(를) 환불 처리할까요? 원래 청구는 이력에 남습니다.'))return;
+  act('settlement_refund_charge',{p_charge_id:billed.id,p_note:note},'청구 취소와 잔액 복구를 기록했습니다.');
+ }
  function charge(e){
   e.preventDefault();
   if(!canCharge){setError('배송완료·초기 잔액·청구 수량을 확인해 주세요');return;}
@@ -247,11 +256,12 @@ export default function SettlementPanel({db,session}){
      </form>:<>
       <div className="settlement-field">
        <label>매출 분류
-        <select value={current?.revenue_category||'airbnb'} disabled={busy} onChange={e=>setCategory(e.target.value)}>
+        <select value={current?.revenue_category||'unclassified'} disabled={busy} onChange={e=>setCategory(e.target.value)}>
          {Object.entries(categories).map(([key,label])=><option key={key} value={key}>{label}</option>)}
         </select>
        </label>
        <small>SK·개인고객·기타 제외 계정의 서비스 청구액은 실매출 KPI에서 제외합니다.</small>
+       {current?.revenue_category==='unclassified'&&<p className="settlement-warning">실매출을 정확히 구분하기 위해 청구 전에 수익 분류를 선택해 주세요.</p>}
       </div>
       <form className="settlement-form" onSubmit={addTopup}>
        <h4>고객 충전금 추가</h4>
@@ -269,7 +279,10 @@ export default function SettlementPanel({db,session}){
      <hr/>
      <h4>{day} 배송완료 정산</h4>
      <p className={isCompleted?'settlement-success':'settlement-warning'}>{isCompleted?'배송완료 확인됨':(planExists?'이 숙소의 배송완료 기록이 없습니다.':'이 날짜의 확정 배차가 없습니다.')}</p>
-     {billed?<p className="settlement-success">이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다. 청구액 {krw(-Number(billed.signed_amount))}</p>:
+     {billed?<div>
+       <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}</p>
+       {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 복구 (사유 필수)</button>}
+      </div>:
      <form className="settlement-form" onSubmit={charge}>
       <h4>청구 수량 확인</h4>
       {availableEntries.length>0?<fieldset className="settlement-entry-picks">
