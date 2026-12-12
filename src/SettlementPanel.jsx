@@ -699,7 +699,7 @@ export default function SettlementPanel({db,session}){
       roomName={selected.room_name} day={day} rows={legacyRoomHistory}
       allCount={legacySearchRows.length} loading={legacySearchLoading}
       error={legacySearchError} truncated={legacySearchTruncated}
-      completedIds={completedWorkIdSet}
+      finishedWorkIds={completedWorkIdSet}
      />
      {billed?<div>
        <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구 취소 완료 · 잔액과 작업 완료 표시가 복구됐습니다.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}{Number(billed.extra_amount)>0?' · 추가금 '+krw(billed.extra_amount):''}{Number(billed.discount_amount)>0?' · 할인 '+krw(billed.discount_amount):''}</p>
