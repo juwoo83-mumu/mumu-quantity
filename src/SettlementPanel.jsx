@@ -2,7 +2,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {suggestedUnlinkedEntries,searchUnlinkedEntries} from './settlementCandidates.js';
 
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady} from './settlementMath.js';
+import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
 const categories={unclassified:'미분류 · 실매출에서 제외',airbnb:'에어비앤비 매출',sk:'SK 제외',personal:'개인고객 제외',other:'기타 제외'};
 const isoDaysBefore=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10)};

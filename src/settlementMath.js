@@ -26,3 +26,19 @@ export function settlementReady(day,now=new Date()){
  const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',hour:'2-digit',hourCycle:'h23'}).format(now));
  return hour>=13;
 }
+
+/** Treat an empty numeric input as zero while the field is being edited. */
+export const countValue=value=>{
+ const raw=String(value??'').trim();
+ if(!raw)return 0;
+ const parsed=Number(raw);
+ return Number.isSafeInteger(parsed)&&parsed>=0&&parsed<=100000?parsed:0;
+};
+
+/** Parse a signed KRW amount without silently coercing blanks or bad input to zero. */
+export const amount=value=>{
+ const raw=String(value??'').trim().replace(/,/g,'');
+ if(!/^[+-]?\d+$/.test(raw))return null;
+ const parsed=Number(raw);
+ return Number.isSafeInteger(parsed)?parsed:null;
+};
