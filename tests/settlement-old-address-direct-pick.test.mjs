@@ -44,24 +44,28 @@ test('a delivery day can choose previous recorded work, but not future or older 
 });
 
 const panel=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
+const sections=readFileSync(new URL('../src/SettlementWorkSections.jsx',import.meta.url),'utf8');
+const hooks=readFileSync(new URL('../src/useSettlementWorkFeeds.js',import.meta.url),'utf8');
+const statusSource=readFileSync(new URL('../src/settlementWorkSelection.js',import.meta.url),'utf8');
 
-test('search results appear immediately under main owner search and offer direct work selection',()=>{
+test('owner search is above the settlement queue, and can select matching records',()=>{
  const search=panel.indexOf('className="settlement-primary-search"');
- const results=panel.indexOf('aria-label="옛 작업주소 직접검색 결과"');
+ const results=panel.indexOf('<HistoricalWorkSearchSection');
  const pending=panel.indexOf('aria-label="선택 배송일에 정산할 미정산 작업 후보"');
  assert.ok(search>=0&&results>search&&pending>results);
- assert.match(panel,/p_query:query,p_limit:200/);
- assert.match(panel,/selectFromAddressSearch\(entry,room\)/);
- assert.match(panel,/전체 '\+workSearchRows\.length\+'건 보기/);
- assert.match(panel,/최근 8건만 보기/);
+ assert.match(sections,/aria-label="옛 작업주소 직접검색 결과"/);
+ assert.match(hooks,/p_query:query,p_limit:200/);
+ assert.match(panel,/onSelect=\{selectFromAddressSearch\}/);
+ assert.match(sections,/전체 '\+workSearchRows\.length\+'건 보기/);
+ assert.match(sections,/최근 8건만 보기/);
  assert.match(panel,/id="settlement-entry-selection"/);
 });
 
-test('global selection checks one record, requires exact room/day and NEVER posts charges itself',()=>{
- assert.match(panel,/if\(!targetRoomIds\.has\(room\.id\)\)/);
- assert.match(panel,/if\(!isWorkWithinSettlementWindow\(entry,day\)\)/);
- assert.match(panel,/if\(completedWorkIdSet\.has\(entry\.id\)\)/);
- assert.match(panel,/uniqueLegacyRoomForEntry\(entry,rooms\)\?\.id!==room\.id/);
+test('one shared guard validates room and delivery day; handler never bills directly',()=>{
+ assert.match(statusSource,/targetRoomIds\.has\(room\.id\)/);
+ assert.match(statusSource,/isWorkWithinSettlementWindow\(entry,day\)/);
+ assert.match(statusSource,/completedWorkIdSet\.has\(entry\.id\)/);
+ assert.match(statusSource,/uniqueLegacyRoomForEntry\(entry,rooms\)\?\.id!==room\.id/);
  assert.match(panel,/pendingWorkPickRef\.current=\{roomId:room\.id,roomName:room\.room_name,entry\}/);
  assert.match(panel,/setChosenEntryIds\(\[selection\.entry\.id\]\)/);
  assert.match(panel,/setChosenEntryIds\(old=>old\.includes\(entry\.id\)\?old:\[\.\.\.old,entry\.id\]\)/);
@@ -71,10 +75,11 @@ test('global selection checks one record, requires exact room/day and NEVER post
  const end=panel.indexOf('async function relinkDailyWork(',start);
  assert.ok(start>=0&&end>start);
  const fn=panel.slice(start,end);
+ assert.match(fn,/workSelectionStatus\(entry,room,workSelectionContext\)/);
  assert.doesNotMatch(fn,/db\.rpc\(|settlement_confirm_charge|settlement_ledger|settlement_adjust/);
 });
 
-test('exact-room filtering applies to manually typed old-address search as well',()=>{
+test('exact-room filtering still applies to directly typed old-address search',()=>{
  assert.match(panel,/legacyWorkForRoom\(\s*searchUnlinkedEntries\(recentUnlinked,legacyQuery\),selected,rooms\s*\)/);
  assert.match(panel,/selectedHistorical=legacyWorkForRoom\(/);
  assert.match(panel,/선택 숙소의 옛 작업주소 직접 검색/);

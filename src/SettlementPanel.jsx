@@ -1,85 +1,16 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
-import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom,isWorkWithinSettlementWindow} from './settlementCandidates.js';
-import {matchingSettlementRooms,possiblyDuplicateRoomIds,todaySettlementWorkRooms} from './settlementRoomSearch.js';
-import {compact} from './deliveryAddresses.js';
+import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom} from './settlementCandidates.js';
+import {matchingSettlementRooms,possiblyDuplicateRoomIds} from './settlementRoomSearch.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
 import {uniqueHistoricalRoomCandidates,pendingSettlementWorkRooms} from './settlementPendingWork.js';
 import {filterActuallyRegisteredToday,actualTodayWorkTotals} from './settlementTodayWork.js';
-
-const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+import {todayKST,isoDaysBefore,isoDaysAfter} from './settlementDates.js';
+import {loadLegacyRows,loadLinkedWorkRows,loadChargeWorkLocks,loadPriorCompleted,loadWorkByIds} from './settlementWorkRepository.js';
+import {useActualTodayEntries,useSettlementWorkSearch} from './useSettlementWorkFeeds.js';
+import {ActualTodayWorkSection,HistoricalWorkSearchSection} from './SettlementWorkSections.jsx';
+import {workSelectionStatus} from './settlementWorkSelection.js';
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
-const isoDaysBefore=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10)};
-const isoDaysAfter=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
-// Read legacy work records in pages: PostgREST deployments can cap results at 1,000 rows.
-async function loadLegacyRows(db,day){
- const collected=[];
- for(let offset=0;offset<5000;offset+=1000){
-  const {data,error}=await db.from('entries')
-   .select('id,address,duvet,small,large,created_at,delivery_address_id')
-   .is('delivery_address_id',null)
-   .gte('created_at',isoDaysBefore(day,60)+'T00:00:00+09:00')
-   .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00')
-   .order('created_at',{ascending:false}).order('id',{ascending:false})
-   .range(offset,offset+999);
-  if(error)throw error;
-  collected.push(...(data||[]));
-  if(!data||data.length<1000)break;
- }
- return collected;
-}
-
-// Laundry is entered between deliveries, often before the selected delivery day.
-async function loadLinkedWorkRows(db,day){
- const rows=[];
- for(let offset=0;offset<10000;offset+=1000){
-  const {data,error}=await db.from('entries')
-   .select('id,address,duvet,small,large,created_at,delivery_address_id')
-   .not('delivery_address_id','is',null)
-   .gte('created_at',isoDaysBefore(day,60)+'T00:00:00+09:00')
-   .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00')
-   .order('created_at',{ascending:false}).order('id',{ascending:false})
-   .range(offset,offset+999);
-  if(error)throw error;
-  rows.push(...(data||[]));
-  if(!data||data.length<1000)break;
- }
- return rows;
-}
-async function loadChargeWorkLocks(db){
- const rows=[];
- for(let offset=0;offset<20000;offset+=1000){
-  const {data,error}=await db.from('settlement_charge_entries')
-   .select('entry_id').order('entry_id').range(offset,offset+999);
-  if(error)throw error;
-  rows.push(...(data||[]));
-  if(!data||data.length<1000)break;
- }
- return rows;
-}
-// Owner-only links are paged to avoid silently omitting old completed records.
-async function loadPriorCompleted(db){
- const rows=[];
- for(let offset=0;offset<20000;offset+=1000){
-  const {data,error}=await db.from('settlement_prior_completed_entries')
-   .select('entry_id,room_id,charge_id').order('entry_id').range(offset,offset+999);
-  if(error)throw error;
-  rows.push(...(data||[]));
-  if(!data||data.length<1000)break;
- }
- return rows;
-}
-async function loadWorkByIds(db,ids){
- const rows=[];
- for(let i=0;i<ids.length;i+=100){
-  const {data,error}=await db.from('entries')
-   .select('id,address,duvet,small,large,created_at')
-   .in('id',ids.slice(i,i+100));
-  if(error)throw error;
-  rows.push(...(data||[]));
- }
- return rows.sort((a,b)=>b.created_at.localeCompare(a.created_at));
-}
 export default function SettlementPanel({db,session}){
  const[day,setDay]=useState(todayKST);
  const[rooms,setRooms]=useState([]);
@@ -89,12 +20,6 @@ export default function SettlementPanel({db,session}){
  const[pricing,setPricing]=useState([]);
  const[accounts,setAccounts]=useState([]);
  const[dailyEntries,setDailyEntries]=useState([]);
- // Independent read of the ACTUAL calendar day of quantity registration.
- // Do not tie this to the chosen delivery date or other settlement fetches.
- const[actualTodayEntries,setActualTodayEntries]=useState([]);
- const[actualTodayLoading,setActualTodayLoading]=useState(true);
- const[actualTodayError,setActualTodayError]=useState('');
- const[actualTodayReadAt,setActualTodayReadAt]=useState(null);
  const[showAllActualToday,setShowAllActualToday]=useState(false);
  const[pendingLinkedWork,setPendingLinkedWork]=useState([]);
  const[completedWorkIds,setCompletedWorkIds]=useState([]);
@@ -114,12 +39,11 @@ export default function SettlementPanel({db,session}){
  const[refundedWorkEntries,setRefundedWorkEntries]=useState([]);
  const[confirmedReceipt,setConfirmedReceipt]=useState(null);
  const[query,setQuery]=useState('');
- const[workSearchRows,setWorkSearchRows]=useState([]);
+ 
  const[showAllWorkSearch,setShowAllWorkSearch]=useState(false);
  const[directPickedWorks,setDirectPickedWorks]=useState([]);
  const pendingWorkPickRef=useRef(null);
- const[workSearchLoading,setWorkSearchLoading]=useState(false);
- const[workSearchError,setWorkSearchError]=useState('');
+ 
  const[showUnmatchedWork,setShowUnmatchedWork]=useState(false);
  const[selectedRoomId,setSelectedRoomId]=useState('');
  const[initialInput,setInitialInput]=useState('');
@@ -140,6 +64,10 @@ export default function SettlementPanel({db,session}){
  const[syncWarning,setSyncWarning]=useState('');
  const[notice,setNotice]=useState('');
  const[refresh,setRefresh]=useState(0);
+ const {actualTodayEntries,actualTodayLoading,actualTodayError,actualTodayReadAt}=
+  useActualTodayEntries(db,session?.access_token,refresh);
+ const {workSearchRows,workSearchLoading,workSearchError}=
+  useSettlementWorkSearch(db,session?.access_token,refresh,query);
  const[showAdjust,setShowAdjust]=useState(false);
  const selected=rooms.find(room=>room.id===selectedRoomId);
  const host=hostMap.find(row=>row.room_id===selectedRoomId);
@@ -175,6 +103,7 @@ export default function SettlementPanel({db,session}){
  const billed=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const refunded=!!billed&&dayLedger.some(row=>row.entry_type==='refund'&&row.reversal_of===billed.id);
  const charges=dayLedger.filter(row=>row.entry_type==='charge');
+ const workSelectionContext={day,rooms,targetRoomIds,completedWorkIdSet,charges};
  const eligibleRevenue=revenueFromLedger(dayLedger);
  const suggestedEntries=useMemo(()=>suggestedUnlinkedEntries(recentUnlinked,selected,rooms),
   [recentUnlinked,selectedRoomId,rooms]);
@@ -276,45 +205,6 @@ export default function SettlementPanel({db,session}){
   finally{setLoading(false);}
  }
  useEffect(()=>{if(session?.access_token)load();},[day,refresh,session?.access_token]);
- // These records are today's REAL quantity registrations, regardless of the
- // delivery day chosen in the settlement date picker. A failure in the long
- // history/ledger load must not hide the worker's latest quantity records.
- useEffect(()=>{
-  if(!db||!session?.access_token)return;
-  let active=true,requestId=0;
-  const readActualToday=async()=>{
-   if(!active)return;
-   const request=++requestId;
-   setActualTodayLoading(true);
-   setActualTodayError('');
-   const today=todayKST();
-   try{
-    const {data,error:readError}=await db.from('entries')
-     .select('id,address,duvet,small,large,created_at,delivery_address_id')
-     .gte('created_at',today+'T00:00:00+09:00')
-     .lt('created_at',isoDaysAfter(today,1)+'T00:00:00+09:00')
-     .order('created_at',{ascending:false}).limit(1000);
-    if(readError)throw readError;
-    if(active&&request===requestId){
-     setActualTodayEntries(data||[]);
-     setActualTodayReadAt(Date.now());
-    }
-   }catch(e){
-    if(active&&request===requestId)setActualTodayError(
-     '오늘 작업내역을 읽지 못했습니다: '+(e.message||'접근 권한을 확인해 주세요'));
-   }finally{
-    if(active&&request===requestId)setActualTodayLoading(false);
-   }
-  };
-  readActualToday();
-  const timer=window.setInterval(()=>{
-   if(document.visibilityState==='visible')readActualToday();
-  },60000);
-  const onFocus=()=>readActualToday();
-  window.addEventListener('focus',onFocus);
-  return()=>{active=false;window.clearInterval(timer);window.removeEventListener('focus',onFocus);};
- },[db,session?.access_token,refresh]);
-
  // Laundry is recorded between deliveries: refresh pending work from prior
  // dates as well. Only read quantity/completion state, never change billing.
  useEffect(()=>{
@@ -350,28 +240,6 @@ export default function SettlementPanel({db,session}){
    document.removeEventListener('visibilitychange',onVisible);
    window.removeEventListener('focus',refreshWork);};
  },[db,day,session?.access_token]);
- // Search actual work-entry history, not just the chosen day's delivery directory.
- // Server enforces owner-only access; addresses are normalized across all dates.
- useEffect(()=>{
-  const text=compact(query);
-  if(!db||!session?.access_token||text.length<2){
-   setWorkSearchRows([]);setWorkSearchError('');setWorkSearchLoading(false);return;
-  }
-  let active=true;
-  setWorkSearchLoading(true);setWorkSearchError('');
-  const timer=window.setTimeout(async()=>{
-   try{
-    const {data,error:searchError}=await db.rpc('settlement_search_work_entries',{
-     p_query:query,p_limit:200
-    });
-    if(searchError)throw searchError;
-    if(active)setWorkSearchRows(data||[]);
-   }catch(e){
-    if(active){setWorkSearchRows([]);setWorkSearchError(e.message||'작업내역 검색에 실패했습니다.');}
-   }finally{if(active)setWorkSearchLoading(false);}
-  },200);
-  return()=>{active=false;window.clearTimeout(timer);};
- },[db,query,session?.access_token,refresh]);
  useEffect(()=>{const timer=setInterval(()=>setNowTick(Date.now()),30000);return()=>clearInterval(timer);},[]);
  useEffect(()=>{
   if(!selectedRoomId){setEntries([]);setAccountLedger([]);setBilledEntries([]);setSettledEntries([]);setRefundedWorkEntries([]);return;}
@@ -437,25 +305,8 @@ export default function SettlementPanel({db,session}){
  }
  function selectFromAddressSearch(entry,room){
   if(busy||loading||!room)return;
-  if(!targetRoomIds.has(room.id)){
-   setError('선택 배송일 배송리스트에 없는 숙소입니다. 배송 날짜와 숙소를 확인해 주세요.');return;
-  }
-  if(!isWorkWithinSettlementWindow(entry,day)){
-   setError('선택 배송일 기준 최근 60일 이내의 작업만 선택할 수 있습니다. 작업일과 배송일을 확인해 주세요.');return;
-  }
-  if(completedWorkIdSet.has(entry.id)){
-   setError('이미 청구에 사용되거나 정산완료된 작업은 다시 선택할 수 없습니다.');return;
-  }
-  if(dayLedger.some(row=>row.entry_type==='charge'&&row.source_room_id===room.id)){
-   setError('선택한 날짜에 이미 청구된 숙소이므로 중복 청구할 수 없습니다.');return;
-  }
-  if(entry.delivery_address_id==null){
-   if(uniqueLegacyRoomForEntry(entry,rooms)?.id!==room.id){
-    setError('다른 호실과 구분할 수 없는 작업입니다. 숙소 주소와 호실을 확인해 주세요.');return;
-   }
-  }else if(entry.delivery_address_id!==room.id){
-   setError('작업에 연결된 숙소 ID가 다르므로 합치지 않습니다.');return;
-  }
+  const check=workSelectionStatus(entry,room,workSelectionContext);
+  if(!check.allowed){setError(check.reason);return;}
   if(!window.confirm('작업 주소: '+entry.address+'\\n정산 숙소: '+room.room_name
     +'\\n작업 날짜를 확인한 뒤 이번 배송 청구 수량으로 선택할까요? (이 단계에서는 차감 없음)'))return;
   const same=selectedRoomId===room.id;
@@ -636,58 +487,22 @@ export default function SettlementPanel({db,session}){
    </label>
    <small className="muted">이전 배송 이후 작업한 침구를 이번 배송에 정산합니다. 작업 등록일과 배송일은 다를 수 있습니다. 최근 60일 미정산 기록을 보여주므로 직전 배송 이후 작업인지 확인해 주세요.{workReadAt?' · 기록 확인 '+new Date(workReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</small>
   </div>
-  <section className="settlement-actual-today" aria-label="오늘 실제 수량등록 작업내역">
-   <div className="settlement-unmatched-heading">
-    <h3>오늘 수량등록 작업내역 · {actualTodayTotals.workCount}건{query.trim()?' (주소 검색 결과)':''}</h3>
-    {matchingActualToday.length>8&&<button type="button" onClick={()=>setShowAllActualToday(v=>!v)}>{showAllActualToday?'최근 8건 보기':'전체 '+matchingActualToday.length+'건 보기'}</button>}
-   </div>
-   <p className="muted">{actualToday}에 직원이 입력한 실제 작업기록입니다. 위의 정산일과 별개로 조회합니다. 등록일이 오늘이라고 오늘 배송에 자동 청구되지는 않습니다.{actualTodayReadAt?' · 마지막 조회 '+new Date(actualTodayReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</p>
-   {actualTodayLoading&&<p role="status">오늘 작업내역을 직접 조회하고 있습니다…</p>}
-   {actualTodayError&&<p className="settlement-error" role="alert">{actualTodayError}</p>}
-   {!actualTodayLoading&&!actualTodayError&&!matchingActualToday.length&&
-    <p className="muted">{query.trim()?'검색한 주소의 오늘 등록 작업이 없습니다. 아래 전체 작업주소 검색도 확인해 주세요.':'오늘 등록된 작업이 없습니다.'}</p>}
-   {matchingActualToday.length>0&&<div className="settlement-work-search-results">
-    {(showAllActualToday?matchingActualToday:matchingActualToday.slice(0,8)).map(entry=>{
-     const room=rooms.find(item=>item.id===entry.delivery_address_id);
-     const completed=completedWorkIdSet.has(entry.id);
-     const target=!!room&&targetRoomIds.has(room.id);
-     const alreadyCharged=!!room&&charges.some(row=>row.source_room_id===room.id);
-     const eligible=room&&target&&!completed&&!alreadyCharged&&isWorkWithinSettlementWindow(entry,day);
-     return <div key={entry.id} className="settlement-work-search-item">
-      <strong>{new Date(entry.created_at).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'})} · {room?.room_name||entry.address}</strong>
-      <small>등록 수량: 이불커버 {entry.duvet}개 · 수건 소 {entry.small}개 · 수건 대 {entry.large}개</small>
-      <small>{entry.address}</small>
-      {eligible?<button type="button" disabled={loading||busy} onClick={()=>selectFromAddressSearch(entry,room)}>이 작업을 {day} 배송 정산에 선택</button>:
-       <small>{completed?'이미 정산완료 · 기록은 보존됨':!room?'숙소 ID가 확인되지 않아 선택 보류':!target?'조회만 가능 · 선택 배송일 배송리스트 미포함':alreadyCharged?'이 숙소는 해당 배송일 청구 확정됨':'선택 배송일과 작업일의 허용 범위가 다름'}</small>}
-     </div>;
-    })}
-   </div>}
-   {actualTodayEntries.length>=1000&&<small className="muted">오늘 작업이 1,000건을 초과했습니다. 정확한 주소로 다시 검색해 주세요.</small>}
-  </section>
-  {compact(query).length>=2&&<section className="settlement-work-search settlement-work-search-prominent" aria-label="옛 작업주소 직접검색 결과">
-   <div className="settlement-unmatched-heading">
-    <h3>옛 작업주소 직접검색 · {workSearchLoading?'조회 중…':workSearchRows.length+'건'}</h3>
-    {workSearchRows.length>8&&<button type="button" onClick={()=>setShowAllWorkSearch(v=>!v)}>{showAllWorkSearch?'최근 8건만 보기':'전체 '+workSearchRows.length+'건 보기'}</button>}
-   </div>
-   <p className="muted">작업 날짜와 배송일은 다를 수 있습니다. 숙소·호실이 확인된 미정산 기록만 선택할 수 있습니다. 선택만으로 청구되지 않습니다.</p>
-   {workSearchError&&<p className="settlement-error" role="alert">작업내역 검색 오류: {workSearchError}</p>}
-   {!workSearchLoading&&!workSearchError&&!workSearchRows.length&&<p className="muted">주소에 일치하는 작업이 없습니다. 검색어를 바꿔 주세요.</p>}
-   {!!workSearchRows.length&&<div className="settlement-work-search-results">
-    {(showAllWorkSearch?workSearchRows:workSearchRows.slice(0,8)).map(entry=>{
-     const room=entry.delivery_address_id?rooms.find(item=>item.id===entry.delivery_address_id):uniqueLegacyRoomForEntry(entry,rooms);
-     const completed=completedWorkIdSet.has(entry.id);
-     const eligible=room&&targetRoomIds.has(room.id)&&isWorkWithinSettlementWindow(entry,day)
-      &&!completed&&!charges.some(row=>row.source_room_id===room.id);
-     return <div key={entry.id} className="settlement-work-search-item">
-      <strong>{new Date(entry.created_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})} · {entry.address}</strong>
-      <small>이불 {entry.duvet} · 수건 소 {entry.small} · 대 {entry.large} · {room?'확인 숙소: '+room.room_name:'호실·숙소 ID 확인 필요'}</small>
-      {eligible?<button type="button" disabled={busy||loading} onClick={()=>selectFromAddressSearch(entry,room)}>{room.room_name}에 작업 선택</button>:
-       <small>{completed?'이미 정산완료':!room?'숙소·호실을 특정할 수 없습니다':!targetRoomIds.has(room.id)?'오늘 배송리스트 미포함':!isWorkWithinSettlementWindow(entry,day)?'해당 배송일의 최근 60일 밖':'이미 청구된 숙소'}</small>}
-     </div>;
-    })}
-   </div>}
-   {workSearchRows.length>=200&&<small className="muted">최신 200건만 표시합니다. 층·호실까지 입력해 좁혀 주세요.</small>}
-  </section>}
+  <ActualTodayWorkSection
+   actualToday={actualToday} actualTodayEntries={actualTodayEntries}
+   actualTodayTotals={actualTodayTotals} matchingActualToday={matchingActualToday}
+   actualTodayLoading={actualTodayLoading} actualTodayError={actualTodayError}
+   actualTodayReadAt={actualTodayReadAt} query={query} showAllActualToday={showAllActualToday}
+   onToggleAll={()=>setShowAllActualToday(v=>!v)}
+   selectionContext={workSelectionContext} onSelect={selectFromAddressSearch}
+   disabled={busy||loading}
+  />
+  <HistoricalWorkSearchSection
+   query={query} workSearchLoading={workSearchLoading}
+   workSearchRows={workSearchRows} workSearchError={workSearchError}
+   showAllWorkSearch={showAllWorkSearch} onToggleAll={()=>setShowAllWorkSearch(v=>!v)}
+   selectionContext={workSelectionContext} onSelect={selectFromAddressSearch}
+   disabled={busy||loading}
+  />
   <div className="settlement-summary">
    <div><small>배송리스트 정산대상</small><strong>{deliveryTargetIds.length.toLocaleString('ko-KR')}곳</strong><small>대상 중 미정산 작업 연결 {recordedTargetCount}곳 / 과거 주소 기록 별도 확인</small></div>
    <div><small>청구 확정</small><strong>{charges.length.toLocaleString('ko-KR')}건</strong></div>
