@@ -156,10 +156,10 @@ export default function SettlementPanel({db,session}){
  useEffect(()=>{const timer=setInterval(()=>setNowTick(Date.now()),30000);return()=>clearInterval(timer);},[]);
  useEffect(()=>{
   if(!selectedRoomId){setEntries([]);setAccountLedger([]);setBilledEntries([]);setSettledEntries([]);return;}
-  setError('');setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');
+  setError('');setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');setSettledEntries([]);
   let stop=false;
   Promise.all([
-   db.from('entries').select('id,address,duvet,small,large,created_at')
+   db.from('entries').select('id,address,duvet,small,large,created_at,delivery_address_id')
      .eq('delivery_address_id',selectedRoomId)
      .gte('created_at',isoDaysBefore(day,60)+'T00:00:00+09:00')
      .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00')
