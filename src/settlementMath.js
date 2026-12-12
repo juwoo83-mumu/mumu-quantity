@@ -11,7 +11,17 @@ export const settlementCopyText=(q,balance)=>{
   q.small>0?'수건 소 '+q.small:null,
   q.large>0?(q.small>0?'대 ':'수건 대 ')+q.large:null
  ].filter(Boolean);
+ const extra=Number(q.extra_amount)||0;
+ const discount=Number(q.discount_amount)||0;
+ if(extra>0)parts.push('추가금 '+krw(extra)+(q.extra_note?' ('+String(q.extra_note).slice(0,80)+')':''));
+ if(discount>0)parts.push('할인 '+krw(discount));
  return parts.join(', ')+(parts.length?', ':'')+'잔액 '+krw(balance)+(balance<20000?'\n입금 확인 부탁드려요':'');
+};
+// Per-room discount is reused on every charge; one-off extras are added only once.
+export const settlementAdjustedCharge=(quantities,discount=0,extra=0)=>{
+ if(!Number.isSafeInteger(discount)||discount<0||discount>100000)throw Error('invalid recurring discount');
+ if(!Number.isSafeInteger(extra)||extra<0||extra>100000000)throw Error('invalid one-off extra');
+ return settlementCharge(quantities)+extra-discount;
 };
 // Net service sales only: deposits, opening balances and manual corrections are not sales.
 export const revenueFromLedger=rows=>rows
