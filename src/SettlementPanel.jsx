@@ -102,7 +102,7 @@ export default function SettlementPanel({db,session}){
    .toLocaleLowerCase('ko-KR').includes(q)))
    .sort((a,b)=>Number(charges.some(t=>t.source_room_id===a.id))-Number(charges.some(t=>t.source_room_id===b.id))||
      a.room_name.localeCompare(b.room_name,'ko'))
-   .slice(0,100);
+   .slice(0,5000);
  },[rooms,query,deliveryTargetIds,hostMap,dayLedger]);
  const selectedPaidBalance=current?.balance===null||current?.balance===undefined?null:Number(current.balance);
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
