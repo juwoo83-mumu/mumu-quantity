@@ -8,6 +8,7 @@ import {filterActuallyRegisteredToday,actualTodayWorkTotals} from './settlementT
 
 import {todayKST,isoDaysBefore,isoDaysAfter} from './settlementDates.js';
 import {loadLegacyRows,loadLinkedWorkRows,loadChargeWorkLocks,loadPriorCompleted,loadWorkByIds} from './settlementWorkRepository.js';
+import {useActualTodayEntries,useSettlementWorkSearch} from './useSettlementWorkFeeds.js';
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
 export default function SettlementPanel({db,session}){
@@ -19,13 +20,7 @@ export default function SettlementPanel({db,session}){
  const[pricing,setPricing]=useState([]);
  const[accounts,setAccounts]=useState([]);
  const[dailyEntries,setDailyEntries]=useState([]);
- // Independent read of the ACTUAL calendar day of quantity registration.
- // Do not tie this to the chosen delivery date or other settlement fetches.
- const[actualTodayEntries,setActualTodayEntries]=useState([]);
- const[actualTodayLoading,setActualTodayLoading]=useState(true);
- const[actualTodayError,setActualTodayError]=useState('');
- const[actualTodayReadAt,setActualTodayReadAt]=useState(null);
- const[showAllActualToday,setShowAllActualToday]=useState(false);
+  const[showAllActualToday,setShowAllActualToday]=useState(false);
  const[pendingLinkedWork,setPendingLinkedWork]=useState([]);
  const[completedWorkIds,setCompletedWorkIds]=useState([]);
  const[deliveryTargetIds,setDeliveryTargetIds]=useState([]);
@@ -44,12 +39,11 @@ export default function SettlementPanel({db,session}){
  const[refundedWorkEntries,setRefundedWorkEntries]=useState([]);
  const[confirmedReceipt,setConfirmedReceipt]=useState(null);
  const[query,setQuery]=useState('');
- const[workSearchRows,setWorkSearchRows]=useState([]);
+ 
  const[showAllWorkSearch,setShowAllWorkSearch]=useState(false);
  const[directPickedWorks,setDirectPickedWorks]=useState([]);
  const pendingWorkPickRef=useRef(null);
- const[workSearchLoading,setWorkSearchLoading]=useState(false);
- const[workSearchError,setWorkSearchError]=useState('');
+ 
  const[showUnmatchedWork,setShowUnmatchedWork]=useState(false);
  const[selectedRoomId,setSelectedRoomId]=useState('');
  const[initialInput,setInitialInput]=useState('');
@@ -70,6 +64,10 @@ export default function SettlementPanel({db,session}){
  const[syncWarning,setSyncWarning]=useState('');
  const[notice,setNotice]=useState('');
  const[refresh,setRefresh]=useState(0);
+ const {actualTodayEntries,actualTodayLoading,actualTodayError,actualTodayReadAt}=
+  useActualTodayEntries(db,session?.access_token,refresh);
+ const {workSearchRows,workSearchLoading,workSearchError}=
+  useSettlementWorkSearch(db,session?.access_token,refresh,query);
  const[showAdjust,setShowAdjust]=useState(false);
  const selected=rooms.find(room=>room.id===selectedRoomId);
  const host=hostMap.find(row=>row.room_id===selectedRoomId);
@@ -206,45 +204,6 @@ export default function SettlementPanel({db,session}){
   finally{setLoading(false);}
  }
  useEffect(()=>{if(session?.access_token)load();},[day,refresh,session?.access_token]);
- // These records are today's REAL quantity registrations, regardless of the
- // delivery day chosen in the settlement date picker. A failure in the long
- // history/ledger load must not hide the worker's latest quantity records.
- useEffect(()=>{
-  if(!db||!session?.access_token)return;
-  let active=true,requestId=0;
-  const readActualToday=async()=>{
-   if(!active)return;
-   const request=++requestId;
-   setActualTodayLoading(true);
-   setActualTodayError('');
-   const today=todayKST();
-   try{
-    const {data,error:readError}=await db.from('entries')
-     .select('id,address,duvet,small,large,created_at,delivery_address_id')
-     .gte('created_at',today+'T00:00:00+09:00')
-     .lt('created_at',isoDaysAfter(today,1)+'T00:00:00+09:00')
-     .order('created_at',{ascending:false}).limit(1000);
-    if(readError)throw readError;
-    if(active&&request===requestId){
-     setActualTodayEntries(data||[]);
-     setActualTodayReadAt(Date.now());
-    }
-   }catch(e){
-    if(active&&request===requestId)setActualTodayError(
-     '오늘 작업내역을 읽지 못했습니다: '+(e.message||'접근 권한을 확인해 주세요'));
-   }finally{
-    if(active&&request===requestId)setActualTodayLoading(false);
-   }
-  };
-  readActualToday();
-  const timer=window.setInterval(()=>{
-   if(document.visibilityState==='visible')readActualToday();
-  },60000);
-  const onFocus=()=>readActualToday();
-  window.addEventListener('focus',onFocus);
-  return()=>{active=false;window.clearInterval(timer);window.removeEventListener('focus',onFocus);};
- },[db,session?.access_token,refresh]);
-
  // Laundry is recorded between deliveries: refresh pending work from prior
  // dates as well. Only read quantity/completion state, never change billing.
  useEffect(()=>{
@@ -280,28 +239,6 @@ export default function SettlementPanel({db,session}){
    document.removeEventListener('visibilitychange',onVisible);
    window.removeEventListener('focus',refreshWork);};
  },[db,day,session?.access_token]);
- // Search actual work-entry history, not just the chosen day's delivery directory.
- // Server enforces owner-only access; addresses are normalized across all dates.
- useEffect(()=>{
-  const text=compact(query);
-  if(!db||!session?.access_token||text.length<2){
-   setWorkSearchRows([]);setWorkSearchError('');setWorkSearchLoading(false);return;
-  }
-  let active=true;
-  setWorkSearchLoading(true);setWorkSearchError('');
-  const timer=window.setTimeout(async()=>{
-   try{
-    const {data,error:searchError}=await db.rpc('settlement_search_work_entries',{
-     p_query:query,p_limit:200
-    });
-    if(searchError)throw searchError;
-    if(active)setWorkSearchRows(data||[]);
-   }catch(e){
-    if(active){setWorkSearchRows([]);setWorkSearchError(e.message||'작업내역 검색에 실패했습니다.');}
-   }finally{if(active)setWorkSearchLoading(false);}
-  },200);
-  return()=>{active=false;window.clearTimeout(timer);};
- },[db,query,session?.access_token,refresh]);
  useEffect(()=>{const timer=setInterval(()=>setNowTick(Date.now()),30000);return()=>clearInterval(timer);},[]);
  useEffect(()=>{
   if(!selectedRoomId){setEntries([]);setAccountLedger([]);setBilledEntries([]);setSettledEntries([]);setRefundedWorkEntries([]);return;}
