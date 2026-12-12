@@ -8,6 +8,7 @@ import './style.css';
 import DeliveryAddressPicker from './DeliveryAddressPicker.jsx';
 import SettlementPanel from './SettlementPanel.jsx';
 import SettlementRevenueStats from './SettlementRevenueStats.jsx';
+import {geolocationFailureMessage,locationFailureKind,currentLocationPermission,locationGuidance,ATTENDANCE_LOCATION_ACCURACY_LIMIT} from './attendanceLocation.js';
 const url=import.meta.env.VITE_SUPABASE_URL,key=import.meta.env.VITE_SUPABASE_ANON_KEY;
 const db=url&&key?createClient(url,key):null;
 // Fresh registration starts with blank fields; unfilled counts are saved as zero.
@@ -121,6 +122,7 @@ const[workplace,setWorkplace]=useState(INITIAL_WORKPLACE),[attendance,setAttenda
 // 한국 날짜가 자정에 바뀌면 열린 전날 출근을 현재 출근 상태로 보지 않습니다.
 const[todayKst,setTodayKst]=useState(dateKST());
 const[hrBusy,setHrBusy]=useState(false),[geoStatus,setGeoStatus]=useState(''),[lastDistance,setLastDistance]=useState(null);
+const[geoPermission,setGeoPermission]=useState('unknown'),[locationIssue,setLocationIssue]=useState(''),[geoChecking,setGeoChecking]=useState(false);
 const[leaveStart,setLeaveStart]=useState(dateKST()),[leaveEnd,setLeaveEnd]=useState(dateKST()),[leaveType,setLeaveType]=useState('연차'),[leaveNote,setLeaveNote]=useState('');
 const[radiusInput,setRadiusInput]=useState('250');
 const geoWatchRef=useRef(null),outsideRef=useRef({at:0,count:0}),autoOutRef=useRef(false);
@@ -203,23 +205,84 @@ async function loadHr(){
 }
 // 근태 조회는 화면 이동·날짜 변경마다 중복 실행하지 않습니다. 신규 출퇴근/휴가 처리 후에는 별도로 새로고침합니다.
 useEffect(()=>{if(profile?.approved&&['entry','clock','leave','dashboard'].includes(tab))loadHr()},[profile?.id,profile?.approved,todayKst,tab]);
+// Position requests happen directly from the worker's click; browser permission
+// cannot be re-enabled server-side or silently changed by JavaScript.
 function readLocation(){return new Promise((resolve,reject)=>{
- if(!navigator.geolocation){reject(new Error('이 기기에서는 위치 서비스를 지원하지 않습니다.'));return}
- navigator.geolocation.getCurrentPosition(p=>resolve(p.coords),e=>reject(new Error(e.code===1?'위치 사용 권한이 거부되었습니다. 브라우저에서 위치를 허용해 주세요.':e.code===2?'GPS 위치를 확인하지 못했습니다. 실외에서 재시도해 주세요.':'위치 확인 시간이 초과되었습니다. 다시 시도해 주세요.')),{enableHighAccuracy:true,timeout:18000,maximumAge:0});
+ if(!window.isSecureContext){reject(new Error('보안 연결(HTTPS)이 아닙니다. 무무베딩 공식 HTTPS 주소로 접속해 주세요.'));return;}
+ if(!navigator.geolocation){reject(new Error('이 브라우저에서 위치 서비스를 지원하지 않습니다. Chrome 또는 삼성 인터넷에서 열어 주세요.'));return;}
+ navigator.geolocation.getCurrentPosition(p=>resolve(p.coords),e=>{
+  const error=new Error(geolocationFailureMessage(e));
+  error.geoCode=e.code;
+  reject(error);
+ },{enableHighAccuracy:true,timeout:18000,maximumAge:0});
 })}
-async function clockIn(){
- if(hrBusy||currentAttendance)return;setHrBusy(true);setHrError('');setGeoStatus('근무지 위치 확인 중…');
+useEffect(()=>{
+ if(!session?.user?.id||tab!=='clock'||owner)return;
+ let active=true;
+ const refresh=()=>currentLocationPermission(navigator).then(state=>{
+  if(active)setGeoPermission(state);
+ });
+ const onVisibility=()=>{if(document.visibilityState==='visible')refresh();};
+ refresh();
+ window.addEventListener('focus',refresh);
+ document.addEventListener('visibilitychange',onVisibility);
+ return()=>{
+  active=false;window.removeEventListener('focus',refresh);
+  document.removeEventListener('visibilitychange',onVisibility);
+ };
+},[tab,owner,session?.user?.id]);
+async function checkLocation(){
+ if(geoChecking||hrBusy)return;
+ setGeoChecking(true);setLocationIssue('');setGeoStatus('현재 위치와 권한 확인 중…');
  try{
   const pos=await readLocation();
-  if(pos.accuracy>120)throw new Error('위치 정확도가 낮습니다 ('+Math.round(pos.accuracy)+'m). 위치 서비스를 켜고 다시 시도해 주세요.');
+  setGeoPermission('granted');
   const dist=metersBetween(pos.latitude,pos.longitude,workplace.latitude,workplace.longitude);
   setLastDistance(Math.round(dist));
-  if(dist>workplace.radius_m+Math.min(pos.accuracy,30))throw new Error('현재 근무지로부터 약 '+Math.round(dist)+'m 떨어져 있습니다. 출근은 지정된 근무지에서만 가능합니다.');
+  if(pos.accuracy>ATTENDANCE_LOCATION_ACCURACY_LIMIT){
+   setLocationIssue('accuracy');
+   setGeoStatus('위치 권한은 허용됐지만 GPS 오차가 '+Math.round(pos.accuracy)+'m로 큽니다. 정확한 위치를 켜 주세요.');
+  }else if(dist>workplace.radius_m+Math.min(pos.accuracy,30)){
+   setLocationIssue('outside');
+   setGeoStatus('위치 권한은 허용됐지만 현재 근무지에서 '+Math.round(dist)+'m 떨어진 위치로 확인됩니다.');
+  }else{
+   setGeoStatus('위치 확인 정상 · 근무지 약 '+Math.round(dist)+'m · GPS 오차 '+Math.round(pos.accuracy)+'m. 출근하기 버튼을 누를 수 있습니다.');
+  }
+ }catch(e){
+  const kind=locationFailureKind(e);
+  setLocationIssue(kind);
+  if(kind==='denied')setGeoPermission('denied');
+  setGeoStatus(e.message||'위치를 확인하지 못했습니다.');
+ }finally{setGeoChecking(false);}
+}
+async function clockIn(){
+ if(hrBusy||currentAttendance)return;
+ if(!hrReady||hrError){setGeoStatus('근태 설정 확인 중이거나 오류가 있습니다. 화면을 새로고침해 주세요.');return;}
+ setHrBusy(true);setHrError('');setLocationIssue('');setGeoStatus('근무지 위치 확인 중…');
+ try{
+  const pos=await readLocation();
+  setGeoPermission('granted');
+  if(pos.accuracy>ATTENDANCE_LOCATION_ACCURACY_LIMIT){
+   setLocationIssue('accuracy');
+   throw new Error('GPS 정확도가 낮습니다 ('+Math.round(pos.accuracy)+'m). 정확한 위치를 켜고 다시 확인해 주세요.');
+  }
+  const dist=metersBetween(pos.latitude,pos.longitude,workplace.latitude,workplace.longitude);
+  setLastDistance(Math.round(dist));
+  if(dist>workplace.radius_m+Math.min(pos.accuracy,30)){
+   setLocationIssue('outside');
+   throw new Error('현재 근무지로부터 약 '+Math.round(dist)+'m 떨어져 있습니다. 출근은 지정된 근무지에서만 가능합니다.');
+  }
   const {error}=await db.rpc('clock_in_attendance',{p_lat:pos.latitude,p_lon:pos.longitude,p_accuracy:pos.accuracy});
   if(error)throw error;
+  setLocationIssue('');
   setGeoStatus('출근 완료. 이 화면이 열려 있는 동안 위치를 확인하여 자동 퇴근합니다.');
   outsideRef.current={at:0,count:0};await loadHr();
- }catch(e){setGeoStatus(e.message||'출근 처리에 실패했습니다.');}
+ }catch(e){
+  const kind=locationFailureKind(e);
+  if(kind==='denied')setGeoPermission('denied');
+  if(kind!=='unknown')setLocationIssue(kind);
+  setGeoStatus(e.message||'출근 처리에 실패했습니다.');
+ }
  finally{setHrBusy(false)}
 }
 async function clockOut(method='manual',pos){
@@ -611,7 +674,16 @@ return <div className="shell"><header><div><div className="brand">MUMU BEDDING</
 {tab==='clock'&&!owner&&<section className="panel hr-panel"><h2><Clock3 size={21}/> 출퇴근 기록</h2>
  <div className="hr-office"><MapPin size={18}/><div><strong>근무지 · 메트로폴리스</strong><p>{workplace.address||WORKPLACE_ADDRESS}</p><small>기준 반경 {workplace.radius_m}m · 위치 권한 필요</small></div></div>
  <div className="hr-attendance-status"><div><span>현재 상태</span><strong>{currentAttendance?'출근 중':'퇴근 상태'}</strong></div><div><span>출근 시각</span><strong>{currentAttendance?asKoreanDateTime(currentAttendance.check_in_at):'—'}</strong></div><div><span>현재 위치 거리</span><strong>{lastDistance===null?'위치 확인 전':lastDistance+'m'}</strong></div></div>
- <div className="hr-actions"><button className="primary" type="button" disabled={hrBusy||(!currentAttendance&&!!hrError)} onClick={()=>currentAttendance?clockOut('manual'):clockIn()}>{hrBusy?'처리 중…':currentAttendance?'퇴근하기':'출근하기'}</button></div>
+ <div className="hr-actions"><button className="primary" type="button" disabled={hrBusy||geoChecking||(!currentAttendance&&(!hrReady||!!hrError))} onClick={()=>currentAttendance?clockOut('manual'):clockIn()}>{hrBusy?'처리 중…':currentAttendance?'퇴근하기':'출근하기'}</button></div>
+ <div className="hr-location-recovery" aria-label="위치 권한 및 GPS 확인">
+  <div className="hr-location-recovery-title">
+   <strong>위치 권한·GPS 확인</strong>
+   <span>{geoPermission==='denied'?'위치 권한 차단됨':geoPermission==='granted'?'위치 권한 허용됨':geoPermission==='prompt'?'위치 권한 승인 필요':'위치 권한 확인 필요'}</span>
+  </div>
+  <p className="muted">출근이 안 되면 먼저 위치 권한을 확인해 주세요. 확인만으로 출근 기록이 등록되지는 않습니다.</p>
+  <button type="button" disabled={hrBusy||geoChecking} onClick={checkLocation}>{geoChecking?'현재 위치 확인 중…':'위치 권한·GPS 다시 확인'}</button>
+  {locationGuidance(geoPermission,locationIssue)&&<p className="hr-location-recovery-help" role="status">{locationGuidance(geoPermission,locationIssue)}</p>}
+ </div>
  {missedAttendance.length>0&&<p className="hr-caution">퇴근 기록이 없는 지난 출근 {missedAttendance.length}건이 있습니다. 전날 기록은 ‘미퇴근’으로 남으며 새 날짜의 출근은 가능합니다. 필요하면 사업주에게 기록 확인을 요청하세요.</p>}
  {geoStatus&&<p role="status" className="muted">{geoStatus}</p>}
  <p className="hr-caution">근무지를 벗어나면 웹앱이 실행 중일 때 자동 퇴근할 수 있습니다. 직접 퇴근하려면 ‘퇴근하기’를 누르세요. 자정이 지나면 다시 ‘출근하기’로 바뀌며, 퇴근하지 않은 전날 기록은 ‘미퇴근’으로 남습니다. 앱을 닫거나 휴대전화가 절전 상태이면 자동 퇴근이 보장되지 않습니다. 업무상 배송을 위해 지역을 벗어나도 자동 퇴근될 수 있습니다.</p>
