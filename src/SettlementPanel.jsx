@@ -12,6 +12,7 @@ import {workSelectionStatus} from './settlementWorkSelection.js';
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
 const initialWorkDate=()=>{
+ if(typeof window==='undefined')return todayKST();
  const candidate=new URLSearchParams(window.location.search).get('workDate');
  const now=todayKST();
  if(typeof candidate!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(candidate))return now;
@@ -19,7 +20,7 @@ const initialWorkDate=()=>{
  return !Number.isNaN(date.valueOf())&&date.toISOString().slice(0,10)===candidate
   &&candidate<=now&&candidate>=isoDaysBefore(now,30)?candidate:now;
 };
-const initialWorkSearch=()=>String(new URLSearchParams(window.location.search).get('workQuery')||'').slice(0,100);
+const initialWorkSearch=()=>typeof window==='undefined'?'':String(new URLSearchParams(window.location.search).get('workQuery')||'').slice(0,100);
 export default function SettlementPanel({db,session}){
  const[day,setDay]=useState(todayKST);
  const[workDate,setWorkDate]=useState(initialWorkDate);
