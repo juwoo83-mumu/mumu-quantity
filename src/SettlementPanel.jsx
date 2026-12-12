@@ -5,7 +5,7 @@ import {compact} from './deliveryAddresses.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
 
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount} from './settlementMath.js';
+import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
 const isoDaysBefore=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10)};
 const isoDaysAfter=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
@@ -55,6 +55,8 @@ export default function SettlementPanel({db,session}){
  const[rooms,setRooms]=useState([]);
  const[hostMap,setHostMap]=useState([]);
  const[modes,setModes]=useState([]);
+ const[sharedLinks,setSharedLinks]=useState([]);
+ const[pricing,setPricing]=useState([]);
  const[accounts,setAccounts]=useState([]);
  const[dailyEntries,setDailyEntries]=useState([]);
  const[deliveryTargetIds,setDeliveryTargetIds]=useState([]);
@@ -83,6 +85,10 @@ export default function SettlementPanel({db,session}){
  const[counts,setCounts]=useState(emptyCounts);
  const[chosenEntryIds,setChosenEntryIds]=useState([]);
  const[chargeNote,setChargeNote]=useState('');
+ const[extraInput,setExtraInput]=useState('');
+ const[extraReason,setExtraReason]=useState('');
+ const[discountInput,setDiscountInput]=useState('0');
+ const[roomToLink,setRoomToLink]=useState('');
  const[loading,setLoading]=useState(false);
  const[busy,setBusy]=useState(false);
  const[error,setError]=useState('');
@@ -92,10 +98,15 @@ export default function SettlementPanel({db,session}){
  const[showAdjust,setShowAdjust]=useState(false);
  const selected=rooms.find(room=>room.id===selectedRoomId);
  const host=hostMap.find(row=>row.room_id===selectedRoomId);
- const separate=modes.some(r=>r.room_id===selectedRoomId&&r.separate_balance);
- const accountKey=selected?(separate||!host?.host_id?'room:'+selected.id:'host:'+host.host_id):'';
+ const linkForSelected=sharedLinks.find(row=>row.room_id===selectedRoomId);
+ const groupAnchor=linkForSelected?.primary_room_id||selectedRoomId;
+ const separate=modes.some(r=>r.room_id===selectedRoomId&&r.separate_balance)||!!linkForSelected;
+ const accountKey=selected?(linkForSelected?'room:'+groupAnchor:separate||!host?.host_id?'room:'+selected.id:'host:'+host.host_id):'';
+ const groupMembers=sharedLinks.filter(row=>row.primary_room_id===groupAnchor);
+ const groupedRoomIds=[groupAnchor,...groupMembers.map(row=>row.room_id)];
+ const roomDiscount=Number(pricing.find(row=>row.room_id===selectedRoomId)?.recurring_discount||0);
  const current=accounts.find(row=>row.account_key===accountKey);
- const hasHostMapping=selected?.source==='special'||!!host?.host_id;
+ const hasHostMapping=selected?.source==='special'||!!host?.host_id||!!linkForSelected;
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
  const dailyRoomIds=new Set(dailyEntries.map(entry=>entry.delivery_address_id).filter(Boolean));
  const targetRoomIds=new Set(deliveryTargetIds);
@@ -128,19 +139,21 @@ export default function SettlementPanel({db,session}){
    duvet:tot.duvet+row.duvet,small:tot.small+row.small,large:tot.large+row.large
   }),{duvet:0,small:0,large:0});
  },[chosenEntryIds,availableEntries,counts]);
- const estimated=settlementCharge(currentCounts);
+ const extraAmount=extraInput.trim()===''?0:amount(extraInput);
+ const extraValid=extraAmount!==null&&extraAmount>=0&&extraAmount<=100000000;
+ const estimated=extraValid?settlementAdjustedCharge(currentCounts,roomDiscount,extraAmount):0;
  const searchResults=useMemo(()=>matchingSettlementRooms(rooms,hostMap,deliveryTargetIds,query,dayLedger),
   [rooms,query,deliveryTargetIds,hostMap,dayLedger]);
  const similarRoomIds=useMemo(()=>possiblyDuplicateRoomIds(selected,rooms),[selectedRoomId,rooms]);
  const similarLinkedCount=dailyEntries.filter(row=>similarRoomIds.some(other=>other.id===row.delivery_address_id)).length;
  const selectedPaidBalance=current?.balance===null||current?.balance===undefined?null:Number(current.balance);
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
- const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&!billed&&estimated>0&&!waitingForOne;
+ const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&!billed&&estimated>0&&!waitingForOne&&extraValid&&(extraAmount===0||extraReason.trim().length>=2);
  const lastCharge=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const localReceipt=confirmedReceipt?.roomId===selectedRoomId&&confirmedReceipt?.day===day&&!refunded?confirmedReceipt.text:'';
  const confirmedCopyText=localReceipt||(lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'');
  const previewText=!billed&&!!selected&&estimated>0&&balanceAfter!==null
-  ?settlementCopyText(currentCounts,balanceAfter):'';
+  ?settlementCopyText({...currentCounts,extra_amount:extraAmount,discount_amount:roomDiscount,extra_note:extraReason.trim()},balanceAfter):'';
  const copyText=confirmedCopyText||previewText;
 
  async function load(){
@@ -168,7 +181,8 @@ export default function SettlementPanel({db,session}){
    }catch(err){setTargetError('해당 날짜 배송리스트를 가져오지 못했습니다. 정산대상을 확인할 수 없습니다: '+(err.message||''));}
    const [{data:roomData,error:roomError},{data:hostData,error:hostError},
      {data:modeData,error:modeError},{data:accData,error:accError},
-     {data:dayData,error:dayError},{data:dailyData,error:dailyError},legacyData]=await Promise.all([
+     {data:dayData,error:dayError},{data:dailyData,error:dailyError},
+     {data:linkData,error:linkError},{data:priceData,error:priceError},legacyData]=await Promise.all([
      db.from('delivery_address_directory').select('id,source,active,alias,room_name,building_address,display_address').order('room_name').limit(5000),
      db.from('settlement_host_map').select('room_id,host_id,host_name').limit(5000),
      db.from('settlement_room_modes').select('room_id,separate_balance').limit(5000),
@@ -176,12 +190,15 @@ export default function SettlementPanel({db,session}){
      db.from('settlement_ledger').select('*').eq('delivery_date',day).limit(5000),
      db.from('entries').select('id,address,duvet,small,large,created_at,delivery_address_id').gte('created_at',day+'T00:00:00+09:00')
        .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00').limit(5000),
+     db.from('settlement_shared_room_accounts').select('room_id,primary_room_id').limit(5000),
+     db.from('settlement_room_pricing').select('room_id,recurring_discount').limit(5000),
      loadLegacyRows(db,day)
    ]);
-   const e=roomError||hostError||modeError||accError||dayError||dailyError;
+   const e=roomError||hostError||modeError||accError||dayError||dailyError||linkError||priceError;
    if(e)throw e;
    setRooms(roomData||[]);setHostMap(hostData||[]);setModes(modeData||[]);
-   setAccounts(accData||[]);setDayLedger(dayData||[]);setDailyEntries(dailyData||[]);setRecentUnlinked(legacyData);
+   setAccounts(accData||[]);setDayLedger(dayData||[]);setDailyEntries(dailyData||[]);
+   setSharedLinks(linkData||[]);setPricing(priceData||[]);setRecentUnlinked(legacyData);
   }catch(e){setError(e.message||'정산 목록을 불러오지 못했습니다');setDailyEntries([]);setRecentUnlinked([]);}
   finally{setLoading(false);}
  }
@@ -246,6 +263,8 @@ export default function SettlementPanel({db,session}){
 
  function choose(roomId){
   setSelectedRoomId(roomId);setLegacyQuery('');setInitialInput('');setTopUpInput('');setTopUpNote('');
+  setExtraInput('');setExtraReason('');setRoomToLink('');
+  setDiscountInput(String(pricing.find(row=>row.room_id===roomId)?.recurring_discount||0));
   setAdjustInput('');setAdjustNote('');setNotice('');setError('');
  }
  async function relinkDailyWork(entry,target){
@@ -309,6 +328,30 @@ export default function SettlementPanel({db,session}){
   if(!window.confirm(value?'이 숙소의 잔액을 별도로 관리할까요? 기존 잔액은 자동으로 옮겨지지 않습니다.':'이 숙소를 호스트 공동잔액으로 전환할까요? 기존 잔액은 자동으로 합산되지 않습니다.'))return;
   act('settlement_set_room_scope',{p_room_id:selected.id,p_separate:value},'정산 단위를 변경했습니다. 초기 잔액을 다시 확인해 주세요.');
  }
+ async function linkSharedRoom(e){
+  e.preventDefault();
+  if(!selected||!roomToLink||roomToLink===groupAnchor){
+   setError('같은 잔액을 사용할 다른 숙소를 선택해 주세요.');return;
+  }
+  const target=rooms.find(row=>row.id===roomToLink);
+  if(!window.confirm(selected.room_name+'의 잔액 그룹에 '+(target?.room_name||'선택한 숙소')+'을(를) 연결할까요? 이미 등록된 다른 계정의 잔액은 자동으로 합산되지 않습니다.'))return;
+  if(await act('settlement_link_shared_room',{p_room_id:roomToLink,p_primary_room_id:groupAnchor},
+    '숙소를 같은 잔액에 연결했습니다. 각 숙소의 청구내역은 별도로 유지됩니다.'))setRoomToLink('');
+ }
+ async function unlinkSharedRoom(){
+  if(!selected||!linkForSelected)return;
+  if(!window.confirm('이 숙소를 '+(rooms.find(row=>row.id===groupAnchor)?.room_name||'대표 숙소')+'의 공동잔액에서 분리할까요? 이전 잔액은 이전되지 않습니다.'))return;
+  await act('settlement_unlink_shared_room',{p_room_id:selected.id},
+    '공동 정산 연결을 해제했습니다. 이전 잔액은 이동하지 않았습니다.');
+ }
+ async function saveRecurringDiscount(e){
+  e.preventDefault();
+  const n=amount(discountInput);
+  if(n===null||n<0||n>100000){setError('매회 할인액은 0~100,000원으로 입력해 주세요.');return;}
+  if(!window.confirm(selected.room_name+'의 매회 청구 할인액을 '+krw(n)+'으로 설정할까요? 이후 새 청구부터 적용합니다.'))return;
+  await act('settlement_set_recurring_discount',{p_room_id:selected.id,p_discount:n},
+    '매회 할인액을 저장했습니다. 이전 청구에는 영향을 주지 않습니다.');
+ }
  function refundCharge(){
   if(!billed||refunded)return;
   const note=window.prompt('확정 청구를 취소할 이유를 4글자 이상 입력해 주세요. 충전금과 달리 매출 집계에서도 차감됩니다.');
@@ -336,14 +379,20 @@ export default function SettlementPanel({db,session}){
  async function charge(e){
   e.preventDefault();
   if(!canCharge){setError('초기 잔액과 청구 수량을 확인해 주세요');return;}
+  if(!extraValid||extraAmount>0&&extraReason.trim().length<2){
+   setError('단건 추가금액과 사유(2글자 이상)를 확인해 주세요.');return;
+  }
   const roomId=selected.id, chargeDay=day;
-  const note='정산일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated);
+  const note='정산일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated)
+   +(roomDiscount?' · 매회 할인 '+krw(roomDiscount):'')
+   +(extraAmount?' · 단건 추가 '+krw(extraAmount):'');
   if(!window.confirm(note+'\n선택한 작업내역만 청구하고, 같은 숙소의 이전 미정산 내역은 금액을 추가하지 않고 완료 처리할까요?'))return;
   setBusy(true);setError('');setNotice('');
   try{
-   const {data:chargeId,error:chargeError}=await db.rpc('settlement_confirm_charge',{
+   const {data:chargeId,error:chargeError}=await db.rpc('settlement_confirm_charge_adjusted',{
     p_room_id:roomId,p_day:chargeDay,p_entry_ids:chosenEntryIds,
-    p_duvet:currentCounts.duvet,p_small:currentCounts.small,p_large:currentCounts.large,p_note:chargeNote
+    p_duvet:currentCounts.duvet,p_small:currentCounts.small,p_large:currentCounts.large,p_note:chargeNote,
+    p_extra_amount:extraAmount,p_extra_note:extraReason.trim()
    });
    if(chargeError)throw chargeError;
    if(!chargeId)throw Error('청구 처리 응답을 확인하지 못했습니다. 원장에서 상태를 확인해 주세요.');
@@ -357,6 +406,7 @@ export default function SettlementPanel({db,session}){
     setError('청구는 저장됐습니다. 안내문 오류: '+(readError.message||'조회 실패'));
    }
    setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');
+   setExtraInput('');setExtraReason('');
    setRefresh(v=>v+1);
   }catch(err){
    setError('청구가 저장되지 않았습니다: '+(err.message||'잔액·배송리스트·수량·권한을 확인해 주세요'));
@@ -468,19 +518,45 @@ export default function SettlementPanel({db,session}){
      {!targetRoomIds.has(selected.id)&&<p className="settlement-warning" role="status">선택한 {day} 배송리스트에 포함되지 않은 숙소입니다. 등록된 작업내역은 조회할 수 있지만 청구는 확정할 수 없습니다. 날짜 또는 배송관리 숙소별칭을 확인해 주세요.</p>}
      {similarLinkedCount>0&&<p className="settlement-warning" role="status">이 주소·호실과 유사한 다른 숙소 ID({similarRoomIds.map(other=>other.room_name).join(', ')})에 당일 작업내역 {similarLinkedCount}건이 등록돼 있습니다. 두 숙소 ID가 다르므로 자동 합산·청구하지 않습니다. 수량관리와 배송리스트의 숙소 연결을 확인해 주세요.</p>}
      <div className="settlement-field">
-      <label>잔액 관리 단위
-       <select value={separate||!host?.host_id?'room':'host'} disabled={busy||!host?.host_id} onChange={e=>setScope(e.target.value==='room')}>
-        <option value="host">호스트 공동잔액</option><option value="room">이 숙소만 별도 잔액</option>
-       </select>
+      <label className="settlement-scope-checkbox">
+       <input type="checkbox" checked={separate||!host?.host_id}
+        disabled={busy||!host?.host_id||!!linkForSelected||groupMembers.length>0}
+        onChange={e=>setScope(e.target.checked)}/>
+       <span>숙소별 잔액 관리</span>
       </label>
-      <p className="muted">같은 호스트의 숙소는 기본적으로 공동잔액을 사용합니다. 변경 시 과거 잔액은 자동 이전되지 않습니다.</p>
+      <p className="muted">선택 시 기본적으로 이 숙소만의 잔액을 사용합니다. 아래에서 다른 숙소를 연결하면 둘 이상의 숙소가 잔액 하나를 공유합니다. 이전 잔액은 자동 이관되지 않습니다.</p>
+      {linkForSelected&&<div className="settlement-linked-room">
+       <p>현재 공동 정산 그룹: <strong>{rooms.find(row=>row.id===groupAnchor)?.room_name||groupAnchor}</strong></p>
+       <p className="muted">대표 숙소의 잔액을 사용합니다. 각 숙소의 작업내역과 청구 기록은 별도 보관됩니다.</p>
+       <button type="button" disabled={busy} onClick={unlinkSharedRoom}>이 숙소 공동 정산 연결 해제</button>
+      </div>}
+      {separate&&!linkForSelected&&<div className="settlement-shared-room-manager">
+       <strong>함께 잔액을 사용할 숙소 선택</strong>
+       <p className="muted">노란대문·파란대문처럼 여러 숙소를 한 잔액으로 관리할 때 사용합니다. 연결하기 전에 기존 충전 잔액과 청구 이력을 확인해 주세요.</p>
+       {groupMembers.length>0&&<div className="settlement-linked-names">
+        {groupMembers.map(item=><span key={item.room_id}>{rooms.find(row=>row.id===item.room_id)?.room_name||item.room_id}</span>)}
+       </div>}
+       <form className="settlement-link-form" onSubmit={linkSharedRoom}>
+        <select aria-label="같이 정산할 숙소 선택" required disabled={busy} value={roomToLink} onChange={e=>setRoomToLink(e.target.value)}>
+         <option value="">다른 숙소 선택</option>
+         {rooms.filter(row=>row.source==='dispatch'&&row.active!==false&&row.id!==groupAnchor&&
+          !groupedRoomIds.includes(row.id)&&!sharedLinks.some(item=>item.room_id===row.id))
+          .map(row=><option key={row.id} value={row.id}>{row.room_name} · {hostMap.find(item=>item.room_id===row.id)?.host_name||'호스트 미연결'}</option>)}
+        </select>
+        <button disabled={!roomToLink||busy} type="submit">선택 숙소 연결</button>
+       </form>
+       <small className="muted">다른 계정에 이미 초기 잔액·청구 이력이 있으면 안전을 위해 연결을 차단하며, 별도의 잔액 이관이 필요합니다.</small>
+      </div>}
      </div>
      <div className="settlement-balance">
       <span>현재 이용 가능 잔액</span>
       <strong>{selectedPaidBalance===null?'초기 잔액 미입력':krw(selectedPaidBalance)}</strong>
       <small>계정 {accountKey}</small>
      </div>
-     {!isInitialized?<form className="settlement-form" onSubmit={initialize}>
+     {!isInitialized&&linkForSelected?<div className="settlement-warning">
+      이 그룹의 대표 숙소에 초기 잔액이 등록되지 않았습니다.
+      <button type="button" disabled={busy} onClick={()=>choose(groupAnchor)}>대표 숙소에서 기존 잔액 등록하기</button>
+     </div>:!isInitialized?<form className="settlement-form" onSubmit={initialize}>
       <h4>첫 잔액 등록</h4>
       <label>기존 잔액 (원, 0 또는 음수도 가능)
        <input type="number" required value={initialInput} onChange={e=>setInitialInput(e.target.value)} placeholder="예: 100000"/>
@@ -502,10 +578,21 @@ export default function SettlementPanel({db,session}){
       </form>}
      </>}
      <hr/>
+     <form className="settlement-form settlement-pricing-settings" onSubmit={saveRecurringDiscount}>
+      <h4>숙소별 매회 할인 설정</h4>
+      <p className="muted">이 숙소는 앞으로 청구할 때마다 설정한 금액만큼 덜 차감됩니다. 예: 3,000원 설정 시 매회 3,000원 할인.</p>
+      <label>매회 할인액 (원)
+       <input type="number" min="0" max="100000" step="1" value={discountInput}
+        onChange={e=>setDiscountInput(e.target.value)} disabled={busy}/>
+      </label>
+      <button type="submit" disabled={busy}>매회 할인액 저장</button>
+      <small className="muted">현재 저장: {krw(roomDiscount)} · 기존에 확정된 청구와 잔액은 변경하지 않습니다.</small>
+     </form>
+     <hr/>
      <h4>{day} 수량 기준 정산</h4>
      <p className="muted">{targetRoomIds.has(selected.id)?'이 숙소는 선택일 배송리스트 정산대상입니다.':'이 숙소는 검색으로 조회한 숙소이며 선택일 배송리스트에는 없습니다.'} 최근 기록을 검색할 수 있으며, 청구 확정은 선택일 배송리스트 대상에 한해 오후 1시 이후 가능합니다.</p>
      {billed?<div>
-       <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}</p>
+       <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}{Number(billed.extra_amount)>0?' · 추가금 '+krw(billed.extra_amount):''}{Number(billed.discount_amount)>0?' · 할인 '+krw(billed.discount_amount):''}</p>
        {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 복구 (사유 필수)</button>}
        <h4>정산완료 작업내역 · {settledEntries.length}건</h4>
        {settledEntries.length?settledEntries.map(entry=><p key={entry.id} className="muted">
@@ -536,7 +623,25 @@ export default function SettlementPanel({db,session}){
          onChange={e=>setCounts(old=>({...old,[key]:e.target.value}))} placeholder="0"/>
        </label>)}
       </div>
-      <div className="settlement-charge-estimate"><span>청구 예정</span><strong>{krw(estimated)}</strong></div>
+      <div className="settlement-form-extra">
+       <h4>이번 청구에만 적용할 추가금</h4>
+       <p className="muted">예: 단건 추가 배송비 8,000원. 저장된 매회 할인과 다르게 이 청구 건에만 합산됩니다.</p>
+       <label>단건 추가금 (원)
+        <input type="number" min="0" max="100000000" step="1"
+         value={extraInput} onChange={e=>setExtraInput(e.target.value)} placeholder="예: 8000"/>
+       </label>
+       {extraAmount>0&&<label>추가금 사유 (필수)
+        <input type="text" maxLength="300" value={extraReason}
+         onChange={e=>setExtraReason(e.target.value)} placeholder="예: 단건 추가 배송비"/>
+       </label>}
+      </div>
+      <div className="settlement-charge-breakdown">
+       <span>기본 수량 청구: {krw(settlementCharge(currentCounts))}</span>
+       <span>단건 추가금: +{krw(extraAmount||0)}</span>
+       <span>숙소 매회 할인: -{krw(roomDiscount)}</span>
+      </div>
+      <div className="settlement-charge-estimate"><span>최종 청구 예정</span><strong>{krw(estimated)}</strong></div>
+      {estimated<=0&&(roomDiscount>0||extraAmount>0)&&<p className="settlement-warning">청구액이 0원 이하입니다. 수량과 매회 할인 설정을 확인해 주세요.</p>}
       <p>청구 후 예상 잔액: <strong>{balanceAfter===null?'초기 잔액 등록 필요':krw(balanceAfter)}</strong></p>
       <label>정산 메모 (선택)<input value={chargeNote} onChange={e=>setChargeNote(e.target.value)}
         placeholder="필요한 경우에만 메모를 남기세요" /></label>

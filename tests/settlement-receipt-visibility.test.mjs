@@ -8,7 +8,7 @@ const sql=readFileSync(new URL('../sql/20261212_settlement_receipt_rpc.sql',impo
 
 test('preview before billing shows quantities and estimated post-charge balance',()=>{
  assert.match(panel,/const previewText=!billed&&!!selected&&estimated>0&&balanceAfter!==null/);
- assert.match(panel,/settlementCopyText\(currentCounts,balanceAfter\)/);
+ assert.match(panel,/settlementCopyText\(\{\.\.\.currentCounts,extra_amount:extraAmount,discount_amount:roomDiscount,extra_note:extraReason\.trim\(\)\},balanceAfter\)/);
  assert.match(panel,/copyText=confirmedCopyText\|\|previewText/);
  assert.match(panel,/예상 잔액 안내문/);
  const q={duvet:2,small:1,large:0},balance=50000;
