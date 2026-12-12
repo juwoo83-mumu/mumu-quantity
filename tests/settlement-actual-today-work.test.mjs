@@ -39,39 +39,41 @@ const hooks=readFileSync(new URL('../src/useSettlementWorkFeeds.js',import.meta.
 const sections=readFileSync(new URL('../src/SettlementWorkSections.jsx',import.meta.url),'utf8');
 const selection=readFileSync(new URL('../src/settlementWorkSelection.js',import.meta.url),'utf8');
 
-test('actual feed is independent of selected delivery date and historical RPC',()=>{
- const start=hooks.indexOf('const readActualToday=async()=>');
+test('work-day feed uses owner-authenticated server endpoint independent of delivery date',()=>{
+ const start=hooks.indexOf('const readWorkDate=async()=>');
  const end=hooks.indexOf('const timer=window.setInterval(',start);
  assert.ok(start>=0&&end>start);
  const fetch=hooks.slice(start,end);
- assert.match(fetch,/const today=todayKST\(\)/);
- assert.match(fetch,/db\.from\('entries'\)/);
- assert.match(fetch,/\.gte\('created_at',today\+'T00:00:00\+09:00'\)/);
- assert.match(fetch,/\.lt\('created_at',isoDaysAfter\(today,1\)\+'T00:00:00\+09:00'\)/);
- assert.match(fetch,/\.order\('created_at',\{ascending:false\}\)/);
- assert.match(fetch,/setActualTodayEntries\(data\|\|\[\]\)/);
+ assert.match(fetch,/\/api\/settlement-work-by-day\?date=/);
+ assert.match(fetch,/encodeURIComponent\(workDate\)/);
+ assert.match(fetch,/Authorization:'Bearer '\+accessToken/);
+ assert.match(fetch,/setActualTodayEntries\(payload\.entries\)/);
  assert.match(fetch,/setActualTodayError\(/);
- assert.doesNotMatch(fetch,/p_query:query|settlement_search_work_entries|settlement_delivery_targets|\.eq\('delivery_date',day\)/);
+ assert.doesNotMatch(fetch,/db\.from\('entries'\)|settlement_search_work_entries|settlement_delivery_targets|\.eq\('delivery_date',day\)/);
 });
 
-test('today work component renders above historical search and settlement queue',()=>{
+test('selected registration date UI is separate from delivery date and above historic search',()=>{
  const intro=owner.indexOf('className="settlement-primary-search"');
  const today=owner.indexOf('<ActualTodayWorkSection');
  const historical=owner.indexOf('<HistoricalWorkSearchSection');
  const queue=owner.indexOf('aria-label="선택 배송일에 정산할 미정산 작업 후보"');
  assert.ok(intro>0&&today>intro&&historical>today&&queue>historical);
- assert.match(sections,/aria-label="오늘 실제 수량등록 작업내역"/);
- assert.match(sections,/오늘 수량등록 작업내역/);
+ assert.match(owner,/작업 등록일 조회/);
+ assert.match(owner,/value=\{workDate\}/);
+ assert.match(owner,/useActualTodayEntries\(db,session\?\.access_token,refresh,workDate\)/);
+ assert.match(sections,/aria-label="선택 날짜의 실제 수량등록 작업내역"/);
+ assert.match(sections,/수량등록 작업내역/);
  assert.match(sections,/등록 수량: 이불커버 \{entry\.duvet\}개/);
  assert.match(sections,/이 작업을 '\+day\+' 배송 정산에 선택/);
  assert.match(sections,/actualTodayError&&<p className="settlement-error" role="alert">/);
  assert.match(owner,/setShowAllActualToday\(v=>!v\)/);
 });
 
-test('today registration fetch is read-only and uses shared explicit work-selection guard',()=>{
- const start=hooks.indexOf('const readActualToday=async()=>');
+test('registration date fetch remains read-only and uses explicit shared work selection guard',()=>{
+ const start=hooks.indexOf('const readWorkDate=async()=>');
  const end=hooks.indexOf('const timer=window.setInterval(',start);
- assert.doesNotMatch(hooks.slice(start,end),/db\.rpc|\.insert\(|\.update\(|\.delete\(|settlement_confirm_charge/);
+ const fetch=hooks.slice(start,end);
+ assert.doesNotMatch(fetch,/db\.rpc|\.insert\(|\.update\(|\.delete\(|settlement_confirm_charge/);
  assert.match(selection,/targetRoomIds\.has\(room\.id\)/);
  assert.match(selection,/completedWorkIdSet\.has\(entry\.id\)/);
  assert.match(selection,/isWorkWithinSettlementWindow\(entry,day\)/);

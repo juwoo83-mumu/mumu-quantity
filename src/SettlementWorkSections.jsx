@@ -26,23 +26,23 @@ function WorkEntryRow({entry,room,mode,day,selectionContext,onSelect,disabled}){
  </div>;
 }
 
-// Reflects what the workers registered on the ACTUAL KST day, not the owner's
-// selected billing day. Its data feed is independent of all ledger/history loads.
+// Reflects what the workers registered on the SELECTED KST work date, not
+// the billing day. Owner-only server feed is separate from dispatch/ledger.
 export function ActualTodayWorkSection({
  actualToday,actualTodayEntries,actualTodayTotals,matchingActualToday,
  actualTodayLoading,actualTodayError,actualTodayReadAt,query,
  showAllActualToday,onToggleAll,selectionContext,onSelect,disabled
 }){
- return <section className="settlement-actual-today" aria-label="오늘 실제 수량등록 작업내역">
+ return <section className="settlement-actual-today" aria-label="선택 날짜의 실제 수량등록 작업내역">
   <div className="settlement-unmatched-heading">
-   <h3>오늘 수량등록 작업내역 · {actualTodayTotals.workCount}건{query.trim()?' (주소 검색 결과)':''}</h3>
+   <h3>{actualToday} 수량등록 작업내역 · {actualTodayTotals.workCount}건{query.trim()?' (주소 검색 결과)':''}</h3>
    {matchingActualToday.length>8&&<button type="button" onClick={onToggleAll}>{showAllActualToday?'최근 8건 보기':'전체 '+matchingActualToday.length+'건 보기'}</button>}
   </div>
-  <p className="muted">{actualToday}에 직원이 입력한 실제 작업기록입니다. 위의 정산일과 별개로 조회합니다. 등록일이 오늘이라고 오늘 배송에 자동 청구되지는 않습니다.{actualTodayReadAt?' · 마지막 조회 '+new Date(actualTodayReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</p>
-  {actualTodayLoading&&<p role="status">오늘 작업내역을 직접 조회하고 있습니다…</p>}
+  <p className="muted">{actualToday}에 직원이 등록한 작업입니다. 위에서 지정한 배송 정산일과 관계없이 조회합니다. 이 작업이 이번 배송분인지 확인한 후 선택해 주세요. 작업 등록만으로 자동 청구되지 않습니다.{actualTodayReadAt?' · 마지막 조회 '+new Date(actualTodayReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</p>
+  {actualTodayLoading&&<p role="status">{actualToday} 작업내역을 서버에서 직접 조회 중입니다…</p>}
   {actualTodayError&&<p className="settlement-error" role="alert">{actualTodayError}</p>}
   {!actualTodayLoading&&!actualTodayError&&!matchingActualToday.length&&
-   <p className="muted">{query.trim()?'검색한 주소의 오늘 등록 작업이 없습니다. 아래 전체 작업주소 검색도 확인해 주세요.':'오늘 등록된 작업이 없습니다.'}</p>}
+   <p className="muted">{query.trim()?actualToday+'에 해당 주소로 등록된 작업이 없습니다. 주소와 작업 등록일을 확인해 주세요.':actualToday+'에 등록된 작업이 없습니다.'}</p>}
   {matchingActualToday.length>0&&<div className="settlement-work-search-results">
    {(showAllActualToday?matchingActualToday:matchingActualToday.slice(0,8)).map(entry=>
     <WorkEntryRow key={entry.id} entry={entry} mode="today" day={selectionContext.day}
@@ -50,7 +50,7 @@ export function ActualTodayWorkSection({
      selectionContext={selectionContext} onSelect={onSelect} disabled={disabled}/>
    )}
   </div>}
-  {actualTodayEntries.length>=1000&&<small className="muted">오늘 작업이 1,000건을 초과했습니다. 정확한 주소로 다시 검색해 주세요.</small>}
+  {actualTodayEntries.length>=10000&&<small className="muted">작업 건수가 너무 많습니다. 서버의 날짜 조회 한도를 확인해 주세요.</small>}
  </section>;
 }
 
