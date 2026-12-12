@@ -101,7 +101,7 @@ const asKoreanDateTime=value=>value?new Date(value).toLocaleString('ko-KR',{time
 const metersBetween=(a,b,c,d)=>{const r=Math.PI/180;const x=Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2;return 6371000*2*Math.atan2(Math.sqrt(x),Math.sqrt(Math.max(0,1-x)))};
 const workDateKST=r=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(r.created_at));
 function App(){
-const initialTab=new URLSearchParams(window.location.search).get('tab')==='settlement'?'settlement':'entry';
+const initialTab=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('tab')==='settlement'?'settlement':'entry';
 const[session,setSession]=useState(null),[ready,setReady]=useState(false),[profile,setProfile]=useState(null),[tab,setTab]=useState(initialTab);
 const[rows,setRows]=useState([]),[changes,setChanges]=useState([]),[staff,setStaff]=useState([]),[staffEmails,setStaffEmails]=useState({}),[staffEmailError,setStaffEmailError]=useState('');
 const[startDate,setStartDate]=useState(dateKST()),[endDate,setEndDate]=useState(dateKST()),[preset,setPreset]=useState('today'),[person,setPerson]=useState('all'),[shift,setShift]=useState('전체'),[addressSearch,setAddressSearch]=useState('');
