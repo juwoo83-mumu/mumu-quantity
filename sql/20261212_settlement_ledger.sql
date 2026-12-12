@@ -209,6 +209,10 @@ declare cat text;
 begin
  if not public.is_owner() then raise exception '사업주 전용 기능입니다'; end if;
  if p_day is null or p_day>(now() at time zone 'Asia/Seoul')::date then raise exception '정산 날짜를 확인해 주세요';end if;
+ -- Same-day charges can be posted only from 13:00 KST; unrelated to dispatch completion.
+ if p_day=(now() at time zone 'Asia/Seoul')::date
+   and (now() at time zone 'Asia/Seoul')::time<time '13:00'
+ then raise exception '당일 정산은 오후 1시부터 확정할 수 있습니다';end if;
  if array_length(p_entry_ids,1)>100 then raise exception '작업 기록을 너무 많이 선택했습니다';end if;
  key:=public.settlement_account_for_room(p_room_id);
  select revenue_category into cat from public.settlement_accounts
@@ -221,10 +225,18 @@ begin
  if source_count>0 then
   if (select count(distinct x) from unnest(p_entry_ids) x)<>source_count then raise exception '중복 작업 내역을 선택했습니다';end if;
   if exists(select 1 from public.settlement_charge_entries where entry_id=any(p_entry_ids)) then raise exception '이미 청구에 사용된 수량 기록입니다';end if;
+  -- Linked IDs match automatically. Legacy unlinked IDs require explicit review notes.
+  -- The original entry address stays unchanged; charge_entries records each billed source.
   select count(*),coalesce(sum(duvet),0),coalesce(sum(small),0),coalesce(sum(large),0)
    into typed_count,v_duvet,v_small,v_large from public.entries
-   where id=any(p_entry_ids) and delivery_address_id=p_room_id;
-  if typed_count<>source_count then raise exception '선택한 수량 기록의 숙소 ID가 일치하지 않습니다';end if;
+   where id=any(p_entry_ids)
+     and (delivery_address_id=p_room_id or
+          (delivery_address_id is null and length(btrim(coalesce(p_note,'')))>=4))
+     and created_at>=((p_day-60)::timestamp at time zone 'Asia/Seoul')
+     and created_at<((p_day+1)::timestamp at time zone 'Asia/Seoul');
+  if typed_count<>source_count then
+   raise exception '선택한 기록의 숙소 ID·확인 사유 또는 정산일 기준 최근 60일을 확인해 주세요';
+  end if;
  else
   if p_duvet is null or p_small is null or p_large is null or p_duvet<0 or p_small<0 or p_large<0
     or p_duvet>100000 or p_small>100000 or p_large>100000 then raise exception '청구 수량을 확인해 주세요';end if;
