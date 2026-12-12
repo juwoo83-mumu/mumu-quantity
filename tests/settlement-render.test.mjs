@@ -19,8 +19,8 @@ test('owner settlement screen renders without a reference error',async()=>{
    db:{},session:{access_token:''}
   }));
   assert.match(html,/정산관리/);
-  assert.match(html,/고객 · 숙소 선택/);
-  assert.match(html,/당일 정산/);
+  assert.match(html,/배송리스트 · 정산대상 숙소/);
+  assert.match(html,/당일 오후 1시/);
  }finally{
   await server.close();
  }

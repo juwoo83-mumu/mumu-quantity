@@ -32,6 +32,9 @@ export default function SettlementPanel({db,session}){
  const[modes,setModes]=useState([]);
  const[accounts,setAccounts]=useState([]);
  const[dailyEntries,setDailyEntries]=useState([]);
+ const[deliveryTargetIds,setDeliveryTargetIds]=useState([]);
+ const[targetError,setTargetError]=useState('');
+ const[targetMissing,setTargetMissing]=useState(0);
  const[recentUnlinked,setRecentUnlinked]=useState([]);
  const[legacyQuery,setLegacyQuery]=useState('');
  const[nowTick,setNowTick]=useState(Date.now());
@@ -64,6 +67,8 @@ export default function SettlementPanel({db,session}){
  const hasHostMapping=selected?.source==='special'||!!host?.host_id;
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
  const dailyRoomIds=new Set(dailyEntries.map(entry=>entry.delivery_address_id).filter(Boolean));
+ const targetRoomIds=new Set(deliveryTargetIds);
+ const recordedTargetCount=deliveryTargetIds.filter(id=>dailyRoomIds.has(id)).length;
  const waitingForOne= !settlementReady(day,new Date(nowTick));
  const billed=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const refunded=!!billed&&dayLedger.some(row=>row.entry_type==='refund'&&row.reversal_of===billed.id);
@@ -92,35 +97,46 @@ export default function SettlementPanel({db,session}){
  const estimated=settlementCharge(currentCounts);
  const searchResults=useMemo(()=>{
   const q=query.trim().toLocaleLowerCase('ko-KR');
-  return rooms.filter(row=>!q||
+  return rooms.filter(row=>targetRoomIds.has(row.id)&&(!q||
    (row.room_name+' '+row.building_address+' '+(hostMap.find(h=>h.room_id===row.id)?.host_name||''))
-   .toLocaleLowerCase('ko-KR').includes(q))
-   .sort((a,b)=>Number(dailyRoomIds.has(b.id))-Number(dailyRoomIds.has(a.id))||
+   .toLocaleLowerCase('ko-KR').includes(q)))
+   .sort((a,b)=>Number(charges.some(t=>t.source_room_id===a.id))-Number(charges.some(t=>t.source_room_id===b.id))||
      a.room_name.localeCompare(b.room_name,'ko'))
-   .slice(0,80);
- },[rooms,query,dailyEntries,hostMap]);
+   .slice(0,5000);
+ },[rooms,query,deliveryTargetIds,hostMap,dayLedger]);
  const selectedPaidBalance=current?.balance===null||current?.balance===undefined?null:Number(current.balance);
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
- const canCharge=!!selected&&isInitialized&&current?.revenue_category!=='unclassified'&&!billed&&estimated>0&&!waitingForOne;
+ const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&current?.revenue_category!=='unclassified'&&!billed&&estimated>0&&!waitingForOne;
  const lastCharge=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const copyText=lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'';
 
  async function load(){
-  setLoading(true);setError('');
+  setLoading(true);setError('');setTargetError('');setDeliveryTargetIds([]);setTargetMissing(0);
   try{
    // Fetch fresh host/room identities only; billing never requests dispatch completion.
    // A failed refresh does not erase the last valid accounting ledger.
    setSyncWarning('');
    try{
-    const syncResponse=await fetch('/api/shipping-addresses',{
+    const syncResponse=await fetch('/api/shipping-addresses?refresh=1',{
       headers:{Authorization:'Bearer '+session.access_token},cache:'no-store'
     });
     if(!syncResponse.ok)setSyncWarning('배송관리 숙소·호스트 정보가 갱신되지 않았습니다. 호스트 연결을 확인해 주세요.');
    }catch{setSyncWarning('배송관리 숙소·호스트 정보 갱신에 실패했습니다. 기존 정보를 표시합니다.');}
+   // Never infer settlement targets from quantity entries or default to every room.
+   try{
+    const response=await fetch('/api/settlement-targets?date='+encodeURIComponent(day),{
+     headers:{Authorization:'Bearer '+session.access_token},cache:'no-store'
+    });
+    const payload=await response.json();
+    if(!response.ok)throw new Error(payload?.error||'배송리스트 조회 오류');
+    if(!Array.isArray(payload.roomIds))throw new Error('배송리스트 응답 오류');
+    setDeliveryTargetIds(payload.roomIds);
+    setTargetMissing(Number(payload.missing)||0);
+   }catch(err){setTargetError('해당 날짜 배송리스트를 가져오지 못했습니다. 정산대상을 확인할 수 없습니다: '+(err.message||''));}
    const [{data:roomData,error:roomError},{data:hostData,error:hostError},
      {data:modeData,error:modeError},{data:accData,error:accError},
      {data:dayData,error:dayError},{data:dailyData,error:dailyError},legacyData]=await Promise.all([
-     db.from('delivery_address_directory').select('id,source,alias,room_name,building_address,display_address').eq('active',true).order('room_name').limit(5000),
+     db.from('delivery_address_directory').select('id,source,alias,room_name,building_address,display_address').order('room_name').limit(5000),
      db.from('settlement_host_map').select('room_id,host_id,host_name').limit(5000),
      db.from('settlement_room_modes').select('room_id,separate_balance').limit(5000),
      db.from('settlement_balances').select('*').limit(5000),
@@ -239,25 +255,27 @@ export default function SettlementPanel({db,session}){
  return <section className="settlement-panel">
   <div className="settlement-intro">
    <h2>정산관리 <small>대표자 전용</small></h2>
-   <p className="muted">당일 정산 대상은 한국시간 오후 1시에 확정 가능 상태로 전환됩니다. 배송완료 버튼과 무관하며, 수량 작업내역을 확인한 뒤 청구합니다. 충전금은 매출이 아닙니다.</p>
+   <p className="muted">정산대상은 해당 날짜 배송관리의 배송리스트에 있는 숙소입니다. 수량 등록이나 배차·배송완료 처리는 대상 선정 조건이 아닙니다. 당일 오후 1시 이후 수량 확인 후 청구합니다. 충전금은 매출이 아닙니다.</p>
    <p className={waitingForOne?'settlement-warning':'settlement-success'} role="status">{waitingForOne?'당일 정산은 오후 1시부터 확정 가능합니다. (현재 대기)':'선택일은 오후 1시 정산 기준을 지났습니다. 수량 확인 후 청구할 수 있습니다.'}</p>
    <div className="settlement-toolbar">
-    <label>정산일 <input type="date" value={day} max={todayKST()} onChange={e=>setDay(e.target.value)}/></label>
-    <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>작업내역 · 잔액 새로고침</button>
+    <label>정산일 <input type="date" value={day} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{setSelectedRoomId('');setDay(e.target.value)}}/></label>
+    <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>배송리스트 · 작업내역 새로고침</button>
    </div>
   </div>
   <div className="settlement-summary">
-   <div><small>당일 숙소 ID 연결된 작업</small><strong>{dailyRoomIds.size.toLocaleString('ko-KR')}곳</strong><small>미연결 기록 {dailyEntries.filter(row=>!row.delivery_address_id).length}건</small></div>
+   <div><small>배송리스트 정산대상</small><strong>{deliveryTargetIds.length.toLocaleString('ko-KR')}곳</strong><small>대상 중 수량등록 연결 {recordedTargetCount}곳 / 미연결 작업 {dailyEntries.filter(row=>!row.delivery_address_id).length}건</small></div>
    <div><small>청구 확정</small><strong>{charges.length.toLocaleString('ko-KR')}건</strong></div>
    <div><small>실매출 · 확정 청구 기준</small><strong>{krw(eligibleRevenue)}</strong></div>
   </div>
-  {loading&&<p role="status">정산 수량과 고객 잔액을 불러오고 있습니다…</p>}
+  {loading&&<p role="status">배송리스트와 정산 수량·고객 잔액을 불러오고 있습니다…</p>}
+  {targetError&&<p className="settlement-error" role="alert">{targetError} 다른 숙소를 임의로 정산대상에 추가하지 않습니다.</p>}
+  {targetMissing>0&&<p className="settlement-warning">배송리스트 숙소 {targetMissing}곳의 ID가 주소록에 없어 정산대상 매핑이 누락됐습니다. 배송관리 숙소 동기화를 확인해 주세요.</p>}
   {syncWarning&&<p className="settlement-warning" role="status">{syncWarning}</p>}
   {error&&<p className="settlement-error" role="alert">{error}</p>}
   {notice&&<p className="settlement-success" role="status">{notice}</p>}
   <div className="settlement-layout">
    <section className="settlement-rooms">
-    <h3>고객 · 숙소 선택</h3>
+    <h3>{day} 배송리스트 · 정산대상 숙소</h3>
     <input type="search" placeholder="호스트 이름, 숙소별칭 또는 주소 검색" value={query} onChange={e=>setQuery(e.target.value)}/>
     <div className="settlement-room-list">
      {searchResults.map(room=>{
@@ -273,7 +291,7 @@ export default function SettlementPanel({db,session}){
        </span>
       </button>;
      })}
-     {!searchResults.length&&<p className="muted">숙소 검색 결과가 없습니다.</p>}
+     {!searchResults.length&&!loading&&!targetError&&<p className="muted">{deliveryTargetIds.length?'해당 배송리스트 내 검색 결과가 없습니다.':'해당 날짜 배송리스트에 정산할 숙소가 없습니다.'}</p>}
     </div>
    </section>
    <section className="settlement-detail">
@@ -325,7 +343,7 @@ export default function SettlementPanel({db,session}){
      </>}
      <hr/>
      <h4>{day} 수량 기준 정산</h4>
-     <p className="muted">배차완료·배송완료 처리 여부와 관계없이 등록된 수량을 선택하거나 수동으로 확인한 수량을 청구할 수 있습니다.</p>
+     <p className="muted">이 숙소는 배송리스트 정산대상입니다. 수량 작업내역이 없어도 최근 기록을 찾거나 수량을 직접 확인하여 청구할 수 있습니다. 배송완료와 무관합니다.</p>
      {billed?<div>
        <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}</p>
        {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 복구 (사유 필수)</button>}
