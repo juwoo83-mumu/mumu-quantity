@@ -54,7 +54,7 @@ test('owner search is above the settlement queue, and can select matching record
  const pending=panel.indexOf('aria-label="선택 배송일에 정산할 미정산 작업 후보"');
  assert.ok(search>=0&&results>search&&pending>results);
  assert.match(sections,/aria-label="옛 작업주소 직접검색 결과"/);
- assert.match(hooks,/p_query:query,p_limit:200/);
+ assert.match(hooks,/\/api\/settlement-work-history\?q=/);
  assert.match(panel,/onSelect=\{selectFromAddressSearch\}/);
  assert.match(sections,/전체 '\+workSearchRows\.length\+'건 보기/);
  assert.match(sections,/최근 8건만 보기/);
@@ -79,8 +79,15 @@ test('one shared guard validates room and delivery day; handler never bills dire
  assert.doesNotMatch(fn,/db\.rpc\(|settlement_confirm_charge|settlement_ledger|settlement_adjust/);
 });
 
-test('exact-room filtering still applies to directly typed old-address search',()=>{
- assert.match(panel,/legacyWorkForRoom\(\s*searchUnlinkedEntries\(recentUnlinked,legacyQuery\),selected,rooms\s*\)/);
+test('room-local old-address search now reads FULL history and stays visible after billing',()=>{
+ assert.match(panel,/useSettlementWorkSearch\(db,session\?\.access_token,refresh,legacyQuery\)/);
+ assert.match(panel,/legacyRoomHistory=useMemo\(\(\)=>legacyWorkForRoom\(legacySearchRows,selected,rooms\)/);
+ assert.match(panel,/isWorkWithinSettlementWindow\(row,day\)/);
+ assert.match(panel,/!completedWorkIdSet\.has\(row\.id\)/);
+ assert.match(panel,/<RoomOldWorkHistorySearch key=\{selected\.id\}/);
+ assert.match(sections,/선택 숙소의 옛 작업주소 전체 검색/);
+ const oldHistory=panel.indexOf('<RoomOldWorkHistorySearch');
+ const billed=panel.indexOf('{billed?<div>',oldHistory);
+ assert.ok(oldHistory>0&&billed>oldHistory);
  assert.match(panel,/selectedHistorical=legacyWorkForRoom\(/);
- assert.match(panel,/선택 숙소의 옛 작업주소 직접 검색/);
 });
