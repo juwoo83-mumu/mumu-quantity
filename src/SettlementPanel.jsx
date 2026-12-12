@@ -13,8 +13,7 @@ export default function SettlementPanel({db,session}){
  const[hostMap,setHostMap]=useState([]);
  const[modes,setModes]=useState([]);
  const[accounts,setAccounts]=useState([]);
- const[completed,setCompleted]=useState([]);
- const[planExists,setPlanExists]=useState(false);
+ const[dailyEntries,setDailyEntries]=useState([]);
  const[dayLedger,setDayLedger]=useState([]);
  const[accountLedger,setAccountLedger]=useState([]);
  const[entries,setEntries]=useState([]);
@@ -41,8 +40,7 @@ export default function SettlementPanel({db,session}){
  const accountKey=selected?(separate||!host?.host_id?'room:'+selected.id:'host:'+host.host_id):'';
  const current=accounts.find(row=>row.account_key===accountKey);
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
- const completedIds=new Set(completed);
- const isCompleted=!!selected&&completedIds.has(selected.id);
+ const dailyRoomIds=new Set(dailyEntries.map(entry=>entry.delivery_address_id).filter(Boolean));
  const billed=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const refunded=!!billed&&dayLedger.some(row=>row.entry_type==='refund'&&row.reversal_of===billed.id);
  const charges=dayLedger.filter(row=>row.entry_type==='charge');
@@ -60,13 +58,13 @@ export default function SettlementPanel({db,session}){
   return rooms.filter(row=>!q||
    (row.room_name+' '+row.building_address+' '+(hostMap.find(h=>h.room_id===row.id)?.host_name||''))
    .toLocaleLowerCase('ko-KR').includes(q))
-   .sort((a,b)=>Number(completedIds.has(b.id))-Number(completedIds.has(a.id))||
+   .sort((a,b)=>Number(dailyRoomIds.has(b.id))-Number(dailyRoomIds.has(a.id))||
      a.room_name.localeCompare(b.room_name,'ko'))
    .slice(0,80);
- },[rooms,query,completed,hostMap]);
+ },[rooms,query,dailyEntries,hostMap]);
  const selectedPaidBalance=current?.balance===null||current?.balance===undefined?null:Number(current.balance);
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
- const canCharge=!!selected&&isCompleted&&planExists&&isInitialized&&current?.revenue_category!=='unclassified'&&!billed&&estimated>0;
+ const canCharge=!!selected&&isInitialized&&current?.revenue_category!=='unclassified'&&!billed&&estimated>0;
  const availableEntries=entries.filter(x=>!billedEntries.includes(x.id));
  const lastCharge=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const copyText=lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'';
@@ -76,25 +74,20 @@ export default function SettlementPanel({db,session}){
   try{
    const [{data:roomData,error:roomError},{data:hostData,error:hostError},
      {data:modeData,error:modeError},{data:accData,error:accError},
-     {data:dayData,error:dayError}]=await Promise.all([
+     {data:dayData,error:dayError},{data:dailyData,error:dailyError}]=await Promise.all([
      db.from('delivery_address_directory').select('id,source,alias,room_name,building_address,display_address').eq('active',true).order('room_name').limit(5000),
      db.from('settlement_host_map').select('room_id,host_id,host_name').limit(5000),
      db.from('settlement_room_modes').select('room_id,separate_balance').limit(5000),
      db.from('settlement_balances').select('*').limit(5000),
-     db.from('settlement_ledger').select('*').eq('delivery_date',day).limit(5000)
+     db.from('settlement_ledger').select('*').eq('delivery_date',day).limit(5000),
+     db.from('entries').select('id,delivery_address_id').gte('created_at',day+'T00:00:00+09:00')
+       .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00').limit(5000)
    ]);
-   const e=roomError||hostError||modeError||accError||dayError;
+   const e=roomError||hostError||modeError||accError||dayError||dailyError;
    if(e)throw e;
    setRooms(roomData||[]);setHostMap(hostData||[]);setModes(modeData||[]);
-   setAccounts(accData||[]);setDayLedger(dayData||[]);
-   const response=await fetch('/api/settlement-day?date='+encodeURIComponent(day),{
-     headers:{Authorization:'Bearer '+session.access_token},cache:'no-store'
-   });
-   const feed=await response.json().catch(()=>({}));
-   if(!response.ok)throw new Error(feed.error||'배송완료 데이터를 가져오지 못했습니다');
-   setCompleted(feed.completed_ids||[]);
-   setPlanExists(feed.plan_exists);
-  }catch(e){setError(e.message||'정산 목록을 불러오지 못했습니다');setCompleted([]);setPlanExists(false);}
+   setAccounts(accData||[]);setDayLedger(dayData||[]);setDailyEntries(dailyData||[]);
+  }catch(e){setError(e.message||'정산 목록을 불러오지 못했습니다');setDailyEntries([]);}
   finally{setLoading(false);}
  }
  useEffect(()=>{if(session?.access_token)load();},[day,refresh,session?.access_token]);
@@ -179,9 +172,9 @@ export default function SettlementPanel({db,session}){
  }
  async function charge(e){
   e.preventDefault();
-  if(!canCharge){setError('배송완료·초기 잔액·청구 수량을 확인해 주세요');return;}
+  if(!canCharge){setError('초기 잔액·매출 분류·청구 수량을 확인해 주세요');return;}
   if(!chosenEntryIds.length&&chargeNote.trim().length<4){setError('수량을 직접 입력한 경우 확인 사유를 4글자 이상 작성해 주세요');return;}
-  const note='배송일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated);
+  const note='정산일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated);
   if(!window.confirm(note+'\n기존 잔액에서 차감하고 확정할까요? 같은 숙소·날짜는 중복 청구할 수 없습니다.'))return;
   if(await act('settlement_confirm_charge',{
     p_room_id:selected.id,p_day:day,p_entry_ids:chosenEntryIds,
@@ -191,25 +184,24 @@ export default function SettlementPanel({db,session}){
   }
  }
  async function copy(){
-  if(!copyText){setError('먼저 해당 배송의 청구를 확정해 주세요');return;}
+  if(!copyText){setError('먼저 해당 정산일의 청구를 확정해 주세요');return;}
   try{await navigator.clipboard.writeText(copyText);setNotice('고객 안내문을 복사했습니다. 실제 발송 여부는 별도로 확인해 주세요.');}
   catch{setError('복사할 수 없습니다. 아래 문구를 직접 선택해 복사해 주세요.');}
  }
  return <section className="settlement-panel">
   <div className="settlement-intro">
    <h2>정산관리 <small>대표자 전용</small></h2>
-   <p className="muted">배송완료를 확인한 뒤 세탁 요금을 확정합니다. 충전금은 매출이 아니며, 실매출은 SK·개인고객 등을 제외한 확정 서비스 청구액입니다.</p>
+   <p className="muted">배차·배송완료와 무관하게 수량 작업내역 또는 직접 확인한 수량으로 청구를 확정합니다. 충전금은 매출이 아니며 실매출은 SK·개인고객 등을 제외한 확정 서비스 청구액입니다.</p>
    <div className="settlement-toolbar">
-    <label>배송일 <input type="date" value={day} max={todayKST()} onChange={e=>setDay(e.target.value)}/></label>
-    <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>배송완료 · 잔액 새로고침</button>
+    <label>정산일 <input type="date" value={day} max={todayKST()} onChange={e=>setDay(e.target.value)}/></label>
+    <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>작업내역 · 잔액 새로고침</button>
    </div>
   </div>
   <div className="settlement-summary">
-   <div><small>배송완료 숙소</small><strong>{completed.length.toLocaleString('ko-KR')}곳</strong></div>
+   <div><small>당일 작업 등록 숙소</small><strong>{dailyRoomIds.size.toLocaleString('ko-KR')}곳</strong></div>
    <div><small>청구 확정</small><strong>{charges.length.toLocaleString('ko-KR')}건</strong></div>
    <div><small>실매출 · 확정 청구 기준</small><strong>{krw(eligibleRevenue)}</strong></div>
   </div>
-  {!planExists&&<p className="settlement-warning">선택 날짜에 확정 배차가 없습니다. 배송완료 여부를 확인할 수 없어 신규 청구는 차단됩니다. 초기 잔액과 충전금은 별도로 관리할 수 있습니다.</p>}
   {loading&&<p role="status">정산·배송완료 기록을 확인하고 있습니다…</p>}
   {error&&<p className="settlement-error" role="alert">{error}</p>}
   {notice&&<p className="settlement-success" role="status">{notice}</p>}
@@ -221,13 +213,13 @@ export default function SettlementPanel({db,session}){
      {searchResults.map(room=>{
       const selectedNow=selectedRoomId===room.id;
       const charged=charges.some(t=>t.source_room_id===room.id);
-      const completedNow=completedIds.has(room.id);
+      const hasTodayEntries=dailyRoomIds.has(room.id);
       const linked=hostMap.find(h=>h.room_id===room.id);
       return <button type="button" key={room.id} className={selectedNow?'selected':''} onClick={()=>choose(room.id)}>
        <strong>{room.room_name}</strong>
        <small>{linked?.host_name||'호스트 연결 확인 필요'} · {room.building_address||'주소 미등록'}</small>
-       <span className={charged?'settlement-tag-charged':completedNow?'settlement-tag-done':'settlement-tag-await'}>
-        {charged?'청구 확정':completedNow?'배송완료':'완료 미확인'}
+       <span className={charged?'settlement-tag-charged':hasTodayEntries?'settlement-tag-done':'settlement-tag-await'}>
+        {charged?'청구 확정':hasTodayEntries?'작업 기록 있음':'작업 기록 없음'}
        </span>
       </button>;
      })}
@@ -282,8 +274,8 @@ export default function SettlementPanel({db,session}){
       </form>}
      </>}
      <hr/>
-     <h4>{day} 배송완료 정산</h4>
-     <p className={isCompleted?'settlement-success':'settlement-warning'}>{isCompleted?'배송완료 확인됨':(planExists?'이 숙소의 배송완료 기록이 없습니다.':'이 날짜의 확정 배차가 없습니다.')}</p>
+     <h4>{day} 수량 기준 정산</h4>
+     <p className="muted">배차완료·배송완료 처리 여부와 관계없이 등록된 수량을 선택하거나 수동으로 확인한 수량을 청구할 수 있습니다.</p>
      {billed?<div>
        <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}</p>
        {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 복구 (사유 필수)</button>}
@@ -310,11 +302,11 @@ export default function SettlementPanel({db,session}){
       <label>수량 확인 메모<input value={chargeNote} onChange={e=>setChargeNote(e.target.value)}
         placeholder={chosenEntryIds.length?'선택사항':'직접 입력 시 확인 사유 4글자 이상'} /></label>
       <button className="settlement-confirm" type="submit" disabled={!canCharge||busy||loading}>청구 확정 · 잔액 차감</button>
-      <small>배송완료 및 수량을 확인한 뒤 확정합니다. 미등록 수량은 임의로 청구하지 않습니다.</small>
+      <small>대표자가 수량과 요금을 확인한 뒤 확정합니다. 수량 작업내역이 없으면 확인 사유를 기재해야 합니다.</small>
      </form>}
      <hr/>
      <h4>고객 안내문</h4>
-     <textarea readOnly rows={3} value={copyText} placeholder="배송일 청구를 확정하면 기존 작업내역과 동일한 수량·잔액 안내문이 표시됩니다."/>
+     <textarea readOnly rows={3} value={copyText} placeholder="정산일 청구를 확정하면 기존 작업내역과 동일한 수량·잔액 안내문이 표시됩니다."/>
      <button type="button" disabled={!copyText} onClick={copy}>잔액 안내문 복사</button>
      <small>복사는 고객에게 실제 발송된 것으로 처리하지 않습니다. 전송은 기존 방식으로 진행해 주세요.</small>
      <hr/>
