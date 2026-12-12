@@ -50,33 +50,48 @@ export function useActualTodayEntries(db,accessToken,refresh,workDate){
  return {actualTodayEntries,actualTodayLoading,actualTodayError,actualTodayReadAt};
 }
 
-// Debounced read-only owner search, independent of today's quantity feed.
+// Both the global history search and selected-room "옛 작업주소" search use
+// this same independent server feed. No rolling-window or dispatch-list filter.
 export function useSettlementWorkSearch(db,accessToken,refresh,query){
  const[workSearchRows,setWorkSearchRows]=useState([]);
+ const[workSearchCompletedIds,setWorkSearchCompletedIds]=useState([]);
+ const[workSearchTruncated,setWorkSearchTruncated]=useState(false);
  const[workSearchLoading,setWorkSearchLoading]=useState(false);
  const[workSearchError,setWorkSearchError]=useState('');
- // Search actual work-entry history, not just the chosen day's delivery directory.
- // Server enforces owner-only access; addresses are normalized across all dates.
  useEffect(()=>{
   const text=compact(query);
   if(!db||!accessToken||text.length<2){
-   setWorkSearchRows([]);setWorkSearchError('');setWorkSearchLoading(false);return;
+   setWorkSearchRows([]);setWorkSearchCompletedIds([]);
+   setWorkSearchTruncated(false);setWorkSearchError('');setWorkSearchLoading(false);
+   return;
   }
   let active=true;
-  setWorkSearchLoading(true);setWorkSearchError('');
+  setWorkSearchRows([]);setWorkSearchCompletedIds([]);
+  setWorkSearchTruncated(false);setWorkSearchLoading(true);setWorkSearchError('');
   const timer=window.setTimeout(async()=>{
    try{
-    const {data,error:searchError}=await db.rpc('settlement_search_work_entries',{
-     p_query:query,p_limit:200
+    const response=await fetch('/api/settlement-work-history?q='+encodeURIComponent(query),{
+     method:'GET',headers:{Authorization:'Bearer '+accessToken},cache:'no-store'
     });
-    if(searchError)throw searchError;
-    if(active)setWorkSearchRows(data||[]);
+    const payload=await response.json();
+    if(!response.ok)throw Error(payload?.error||'전체 작업주소 검색 실패');
+    if(payload?.query!==query||!Array.isArray(payload.entries)||
+       !Array.isArray(payload.completedEntryIds))
+     throw Error('과거 작업내역 서버 응답을 확인해 주세요.');
+    if(active){
+     setWorkSearchRows(payload.entries);
+     setWorkSearchCompletedIds(payload.completedEntryIds);
+     setWorkSearchTruncated(payload.truncated===true);
+    }
    }catch(e){
-    if(active){setWorkSearchRows([]);setWorkSearchError(e.message||'작업내역 검색에 실패했습니다.');}
+    if(active){
+     setWorkSearchRows([]);setWorkSearchCompletedIds([]);
+     setWorkSearchError('전체 작업주소 검색 오류: '+(e?.message||'서버 조회 실패'));
+    }
    }finally{if(active)setWorkSearchLoading(false);}
-  },200);
+  },250);
   return()=>{active=false;window.clearTimeout(timer);};
  },[db,query,accessToken,refresh]);
-
- return {workSearchRows,workSearchLoading,workSearchError};
+ return {workSearchRows,workSearchCompletedIds,workSearchTruncated,
+  workSearchLoading,workSearchError};
 }
