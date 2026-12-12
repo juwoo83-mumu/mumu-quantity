@@ -10,6 +10,7 @@ create table if not exists public.settlement_host_map (
 alter table public.settlement_host_map enable row level security;
 revoke all on public.settlement_host_map from public,anon,authenticated;
 grant select on public.settlement_host_map to authenticated;
+grant select,insert,update on public.settlement_host_map to service_role;
 drop policy if exists owner_read_settlement_hosts on public.settlement_host_map;
 create policy owner_read_settlement_hosts on public.settlement_host_map
  for select to authenticated using ((select public.is_owner()));
@@ -83,6 +84,7 @@ revoke all on public.settlement_room_modes,public.settlement_accounts,
 grant select on public.settlement_room_modes,public.settlement_accounts,
  public.settlement_completed_rooms,public.settlement_ledger,public.settlement_charge_entries
  to authenticated;
+grant select,insert,update on public.settlement_completed_rooms to service_role;
 drop policy if exists owner_read_room_modes on public.settlement_room_modes;
 create policy owner_read_room_modes on public.settlement_room_modes for select to authenticated using ((select public.is_owner()));
 drop policy if exists owner_read_accounts on public.settlement_accounts;
