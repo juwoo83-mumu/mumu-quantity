@@ -7,7 +7,7 @@ const sql=readFileSync(new URL('../sql/20261212_settlement_prior_auto_complete.s
 const panel=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
 
 test('customer receipt is based on confirmed charge and authoritative post-charge balance',()=>{
- assert.match(panel,/db\.rpc\('settlement_confirm_charge'/);
+ assert.match(panel,/db\.rpc\('settlement_confirm_charge_adjusted'/);
  assert.match(panel,/db\.rpc\('settlement_get_receipt'/);
  assert.match(panel,/setConfirmedReceipt\(\{roomId,day:chargeDay,text\}\)/);
  assert.match(panel,/copyText=confirmedCopyText\|\|previewText/);
