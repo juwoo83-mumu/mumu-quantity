@@ -210,16 +210,16 @@ $fn$;
 -- Used exclusively by the private server after authenticating and confirming dispatch completion.
 create or replace function public.settlement_sync_completed(p_day date,p_room_ids text[],p_stop_keys jsonb default '{}'::jsonb)
 returns integer language plpgsql security invoker set search_path='' as $fn$
-declare id text;
+declare v_room_id text;
 begin
  if p_day is null or p_day> (now() at time zone 'Asia/Seoul')::date+1 or p_day< (now() at time zone 'Asia/Seoul')::date-60 then raise exception '조회 날짜를 확인해 주세요';end if;
  if array_length(p_room_ids,1)>1000 then raise exception '완료 숙소 목록이 너무 깁니다';end if;
  update public.settlement_completed_rooms set completed=false,synced_at=now()
  where delivery_date=p_day;
- foreach id in array coalesce(p_room_ids,array[]::text[]) loop
-  if not exists(select 1 from public.delivery_address_directory where id=id and active) then continue; end if;
+ foreach v_room_id in array coalesce(p_room_ids,array[]::text[]) loop
+  if not exists(select 1 from public.delivery_address_directory where id=v_room_id and active) then continue; end if;
   insert into public.settlement_completed_rooms(delivery_date,room_id,completed,source_stop_key,synced_at)
-  values(p_day,id,true,left(coalesce(p_stop_keys->>id,''),200),now()) on conflict(delivery_date,room_id)
+  values(p_day,v_room_id,true,left(coalesce(p_stop_keys->>v_room_id,''),200),now()) on conflict(delivery_date,room_id)
   do update set completed=true,source_stop_key=excluded.source_stop_key,synced_at=now();
  end loop;
  return (select count(*) from public.settlement_completed_rooms where delivery_date=p_day and completed);
