@@ -67,7 +67,7 @@ export function HistoricalWorkSearchSection({
    <h3>옛 작업주소 직접검색 · {workSearchLoading?'조회 중…':workSearchRows.length+'건'}</h3>
    {workSearchRows.length>8&&<button type="button" onClick={onToggleAll}>{showAllWorkSearch?'최근 8건만 보기':'전체 '+workSearchRows.length+'건 보기'}</button>}
   </div>
-  <p className="muted">전체 작업 원본을 날짜 제한 없이 검색합니다. 같은 호스트라도 2층·3층 작업은 별도로 구분하며, 정산완료·오래된 작업도 조회만 가능합니다. 청구는 직접 선택 후 확정해야 합니다.</p>
+  <p className="muted">전체 작업 원본을 날짜 제한 없이 검색합니다. 작업 날짜와 배송일은 다를 수 있습니다. 같은 호스트라도 2층·3층 작업은 별도로 구분하며, 정산완료·오래된 작업도 조회만 가능합니다. 청구는 직접 선택 후 확정해야 합니다.</p>
   {workSearchTruncated&&<p className="settlement-warning" role="status">검색 결과가 너무 많아 최신 500건까지만 보여줍니다. 주소와 층·호실을 더 입력해 주세요.</p>}
   {workSearchRows.length>0&&<div className="settlement-history-room-groups" aria-label="원본 작업내역 호실별 분류">
    {groupedHistoricalWork(workSearchRows,selectionContext.rooms,
@@ -99,12 +99,12 @@ export function HistoricalWorkSearchSection({
  */
 export function RoomOldWorkHistorySearch({
  query,onChange,roomName,day,rows=[],allCount=0,loading,error,truncated,
- completedIds=new Set()
+ finishedWorkIds=new Set()
 }){
  const[expanded,setExpanded]=React.useState(false);
  const searching=compact(query).length>=2;
- const done=rows.filter(entry=>completedIds.has(entry.id)).length;
- const inWindow=rows.filter(entry=>!completedIds.has(entry.id)
+ const done=rows.filter(entry=>finishedWorkIds.has(entry.id)).length;
+ const inWindow=rows.filter(entry=>!finishedWorkIds.has(entry.id)
   &&isWorkWithinSettlementWindow(entry,day)).length;
  const visible=expanded?rows:rows.slice(0,8);
  return <section className="settlement-room-old-history" aria-label="선택 숙소 옛 작업주소 전체 검색">
@@ -126,7 +126,7 @@ export function RoomOldWorkHistorySearch({
     {visible.map(entry=><div key={entry.id} className="settlement-work-search-item">
      <strong>{new Date(entry.created_at).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'})} · {entry.address}</strong>
      <small>이불 {entry.duvet}개 · 수건 소 {entry.small}개 · 대 {entry.large}개</small>
-     <small>{completedIds.has(entry.id)?'정산완료 · 재청구 제외':
+     <small>{finishedWorkIds.has(entry.id)?'정산완료 · 재청구 제외':
       !isWorkWithinSettlementWindow(entry,day)?'선택 배송일 기준 60일 범위 밖 · 조회만 가능':
       '미완료 기록 · 아래 정산할 작업내역에서 날짜를 확인해 선택'}</small>
     </div>)}
