@@ -132,7 +132,10 @@ export default function SettlementPanel({db,session}){
  const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&!billed&&estimated>0&&!waitingForOne;
  const lastCharge=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const localReceipt=confirmedReceipt?.roomId===selectedRoomId&&confirmedReceipt?.day===day&&!refunded?confirmedReceipt.text:'';
- const copyText=localReceipt||(lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'');
+ const confirmedCopyText=localReceipt||(lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'');
+ const previewText=!billed&&!!selected&&estimated>0&&balanceAfter!==null
+  ?settlementCopyText(currentCounts,balanceAfter):'';
+ const copyText=confirmedCopyText||previewText;
 
  async function load(){
   setLoading(true);setError('');setTargetError('');setDeliveryTargetIds([]);setTargetMissing(0);
@@ -266,10 +269,26 @@ export default function SettlementPanel({db,session}){
   if(!window.confirm('이 숙소의 '+day+' 청구 '+krw(-Number(billed.signed_amount))+'을(를) 환불 처리할까요? 원래 청구는 이력에 남습니다.'))return;
   act('settlement_refund_charge',{p_charge_id:billed.id,p_note:note},'청구 취소와 잔액 복구를 기록했습니다.');
  }
+ async function getConfirmedReceipt(roomId,receiptDay){
+  const {data,error:readError}=await db.rpc('settlement_get_receipt',{p_room_id:roomId,p_day:receiptDay});
+  if(readError)throw readError;
+  if(!data||data.balance===null||data.balance===undefined)
+   throw new Error('확정된 청구 내역이 없습니다. 청구 저장 여부를 확인해 주세요.');
+  return settlementCopyText(data,Number(data.balance));
+ }
+ async function reloadReceipt(){
+  if(!selectedRoomId)return;
+  setError('');setNotice('');
+  try{
+   const text=await getConfirmedReceipt(selectedRoomId,day);
+   setConfirmedReceipt({roomId:selectedRoomId,day,text});
+   setNotice('확정된 청구 내역과 잔액으로 안내문을 다시 생성했습니다.');
+  }catch(err){setError('안내문을 불러오지 못했습니다: '+(err.message||'정산 데이터를 확인해 주세요'));}
+ }
  async function charge(e){
   e.preventDefault();
   if(!canCharge){setError('초기 잔액과 청구 수량을 확인해 주세요');return;}
-  const roomId=selected.id, chargeDay=day, key=accountKey;
+  const roomId=selected.id, chargeDay=day;
   const note='정산일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated);
   if(!window.confirm(note+'\n선택한 작업내역만 청구하고, 같은 숙소의 이전 미정산 내역은 금액을 추가하지 않고 완료 처리할까요?'))return;
   setBusy(true);setError('');setNotice('');
@@ -280,25 +299,23 @@ export default function SettlementPanel({db,session}){
    });
    if(chargeError)throw chargeError;
    if(!chargeId)throw Error('청구 처리 응답을 확인하지 못했습니다. 원장에서 상태를 확인해 주세요.');
-   // A confirmed receipt is built from the persisted charge and current ledger balance.
-   const [{data:posted,error:postedError},{data:balance,error:balanceError}]=await Promise.all([
-    db.from('settlement_ledger').select('id,entry_type,duvet,small,large,signed_amount').eq('id',chargeId).single(),
-    db.from('settlement_balances').select('balance').eq('account_key',key).single()
-   ]);
-   if(postedError||balanceError||!posted||posted.entry_type!=='charge'||balance?.balance===null||balance?.balance===undefined){
+   try{
+    const text=await getConfirmedReceipt(roomId,chargeDay);
+    setConfirmedReceipt({roomId,day:chargeDay,text});
+    setNotice('청구 확정과 잔액 안내문 생성이 완료됐습니다. 아래에서 복사할 수 있습니다.');
+   }catch(readError){
     setConfirmedReceipt(null);
-    setNotice('청구는 확정됐습니다. 고객 안내문 조회에 실패했습니다. 화면을 새로고침해 주세요.');
-   }else{
-    setConfirmedReceipt({roomId,day:chargeDay,text:settlementCopyText(posted,Number(balance.balance))});
-    setNotice('청구가 확정되어 아래 고객 안내문을 생성했습니다. 같은 숙소의 이전 미정산 기록도 완료 처리됩니다.');
+    setNotice('청구는 저장됐으나 안내문 조회에 실패했습니다. 「확정 안내문 다시 생성」을 눌러 주세요.');
+    setError('청구는 저장됐습니다. 안내문 오류: '+(readError.message||'조회 실패'));
    }
    setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');
    setRefresh(v=>v+1);
-  }catch(err){setError('청구 확정 실패: '+(err.message||'원장 저장 오류'));}
-  finally{setBusy(false);}
+  }catch(err){
+   setError('청구가 저장되지 않았습니다: '+(err.message||'잔액·배송리스트·수량·권한을 확인해 주세요'));
+  }finally{setBusy(false);}
  }
  async function copy(){
-  if(!copyText){setError('먼저 해당 정산일의 청구를 확정해 주세요');return;}
+  if(!confirmedCopyText){setError('예상 안내문은 청구 확정 후 복사할 수 있습니다.');return;}
   try{await navigator.clipboard.writeText(copyText);setNotice('고객 안내문을 복사했습니다. 실제 발송 여부는 별도로 확인해 주세요.');}
   catch{setError('복사할 수 없습니다. 아래 문구를 직접 선택해 복사해 주세요.');}
  }
@@ -425,10 +442,13 @@ export default function SettlementPanel({db,session}){
       <small>선택한 작업내역만 청구액에 포함합니다. 오늘 작업 기록을 선택한 경우 같은 숙소의 이전 미정산 내역은 별도 청구 없이 완료 처리됩니다. 다른 숙소 내역은 제외합니다.</small>
      </form>}
      <hr/>
-     <h4>고객 안내문</h4>
-     <textarea readOnly rows={3} value={copyText} placeholder="정산일 청구를 확정하면 기존 작업내역과 동일한 수량·잔액 안내문이 표시됩니다."/>
-     <button type="button" disabled={!copyText} onClick={copy}>잔액 안내문 복사</button>
-     <small>복사는 고객에게 실제 발송된 것으로 처리하지 않습니다. 전송은 기존 방식으로 진행해 주세요.</small>
+     <h4>고객 잔액 안내문 {confirmedCopyText?'· 청구 확정':previewText?'· 청구 전 예상':''}</h4>
+     {previewText&&!confirmedCopyText&&<p className="settlement-warning">현재는 예상 잔액 안내문입니다. 청구를 확정한 후 고객에게 전달해 주세요.</p>}
+     {!copyText&&<p className="muted">{isInitialized?'청구 수량을 선택하거나 입력하면 예상 안내문이 표시됩니다.':'먼저 해당 호스트의 기존 잔액을 등록해야 안내문을 생성할 수 있습니다.'}</p>}
+     <textarea readOnly rows={3} value={copyText} placeholder="수량과 기존 잔액을 확인하면 예상 안내문이 표시됩니다. 청구 확정 후 발송 가능합니다."/>
+     <button type="button" disabled={!confirmedCopyText} onClick={copy}>확정 잔액 안내문 복사</button>
+     {billed&&!refunded&&<button type="button" className="settlement-plain" disabled={busy} onClick={reloadReceipt}>확정 안내문 다시 생성</button>}
+     <small>확정 안내문은 실제 청구내역과 최신 잔액을 기준으로 생성됩니다. 복사는 고객에게 발송하는 기능이 아닙니다.</small>
      <hr/>
      <h4>이 계정의 잔액 변동 이력</h4>
      <div className="settlement-transaction-list">{accountLedger.map(row=><div key={row.id}>
