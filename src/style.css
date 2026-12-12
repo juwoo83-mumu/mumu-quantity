@@ -291,3 +291,22 @@
 .settlement-work-search-item small{font-size:12px;line-height:1.4;color:#46566b;overflow-wrap:anywhere}
 .settlement-work-search-item button{font-size:12px;padding:7px 10px;background:#eaf5ff;color:#174d7a;border:1px solid #bdd8f1;border-radius:7px}
 .settlement-work-search-item button:hover{background:#d8ecfc}
+
+/* Daily quantity/dispatch reconciliation: always visible above owner settlement list. */
+.settlement-today-matched,.settlement-unmatched-work{margin:13px 0;border:1px solid #d6e5f3;border-radius:11px;background:#f9fcff;padding:13px}
+.settlement-today-matched h3,.settlement-unmatched-work h3{font-size:15px;margin:0 0 11px}
+.settlement-today-chips{display:flex;align-items:stretch;flex-wrap:wrap;gap:7px}
+.settlement-today-chips button{background:#f0f7ff;border:1px solid #bcd8f2;border-radius:9px;display:flex;flex-direction:column;gap:5px;text-align:left;padding:9px 12px;min-width:135px;max-width:100%}
+.settlement-today-chips button strong{font-size:13px;color:#164671;overflow-wrap:anywhere}
+.settlement-today-chips button small{color:#55718b;font-size:11px}
+.settlement-unmatched-heading{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+.settlement-unmatched-heading h3{margin:0}
+.settlement-unmatched-heading button{font-size:12px;flex-shrink:0}
+.settlement-unmatched-work>p{font-size:12px;line-height:1.55;margin:7px 0 11px}
+.settlement-unmatched-list{display:flex;flex-direction:column;gap:7px}
+.settlement-unmatched-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#fff;border:1px solid #d8e3ef;border-radius:8px;padding:9px 12px}
+.settlement-unmatched-row>span{font-size:13px;line-height:1.4;min-width:0;flex:1}
+.settlement-unmatched-row>span strong{overflow-wrap:anywhere}
+.settlement-unmatched-row small{font-size:11px;color:#6b7280;display:block;margin-top:3px}
+.settlement-unmatched-row button{flex-shrink:0;font-size:12px}
+@media(max-width:760px){.settlement-today-chips button{min-width:0;flex:1 1 42%}.settlement-unmatched-row button{width:100%}}
