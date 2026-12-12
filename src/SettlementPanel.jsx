@@ -491,7 +491,7 @@ export default function SettlementPanel({db,session}){
    <p className={waitingForOne?'settlement-warning':'settlement-success'} role="status">{waitingForOne?'당일 정산은 오후 1시부터 확정 가능합니다. (현재 대기)':'선택일은 오후 1시 정산 기준을 지났습니다. 수량 확인 후 청구할 수 있습니다.'}</p>
    <div className="settlement-toolbar">
     <label>배송 정산일 <input type="date" value={day} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{setSelectedRoomId('');setDay(e.target.value)}}/></label>
-    <label>작업 등록일 조회 <input type="date" aria-label="작업 등록일 조회" value={workDate} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{setWorkDate(e.target.value);setShowAllActualToday(false)}}/></label>
+    <label>작업 등록일 조회 <input type="date" aria-label="작업 등록일 조회" value={workDate} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{if(e.target.value)setWorkDate(e.target.value);setShowAllActualToday(false)}}/></label>
     <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>배송리스트 · 작업내역 새로고침</button>
    </div>
    <label className="settlement-primary-search">이번 배송 정산대기 작업·숙소 찾기
