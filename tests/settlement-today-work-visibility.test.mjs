@@ -82,19 +82,20 @@ test('owner UI distinguishes selected delivery day from historical work date',()
  assert.ok(searchAt>=0&&cardsAt>searchAt&&bottomAt>cardsAt);
 });
 
-test('unbilled previous-day queries exclude future work and page safely',()=>{
- assert.match(src,/async function loadLinkedWorkRows\(db,day\)/);
- assert.match(src,/\.gte\('created_at',isoDaysBefore\(day,60\)/);
- assert.match(src,/\.lt\('created_at',isoDaysAfter\(day,1\)/);
- assert.match(src,/\.not\('delivery_address_id','is',null\)/);
- assert.match(src,/\.range\(offset,offset\+999\)/);
+test('previous-date unbilled work readers are paged with original Seoul date bounds',()=>{
+ const repository=readFileSync(new URL('../src/settlementWorkRepository.js',import.meta.url),'utf8');
+ assert.match(repository,/async function loadLinkedWorkRows\(db,day\)/);
+ assert.match(repository,/\.gte\('created_at',isoDaysBefore\(day,60\)/);
+ assert.match(repository,/\.lt\('created_at',isoDaysAfter\(day,1\)/);
+ assert.match(repository,/\.not\('delivery_address_id','is',null\)/);
+ assert.match(repository,/\.range\(offset,offset\+999\)/);
  assert.match(src,/loadChargeWorkLocks\(db\)/);
  assert.match(src,/loadPriorCompleted\(db\)/);
  assert.match(src,/completedWorkIds/);
  assert.match(src,/setPendingLinkedWork\(linkedWorkData\)/);
 });
 
-test('background refresh is read-only and includes previous work instead of only day-matched entries',()=>{
+test('background legacy refresh remains independent and read-only',()=>{
  assert.match(src,/window\.addEventListener\('focus',refreshWork\)/);
  assert.match(src,/document\.addEventListener\('visibilitychange',onVisible\)/);
  assert.match(src,/setPendingLinkedWork\(linked\)/);
