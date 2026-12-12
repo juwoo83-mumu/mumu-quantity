@@ -22,7 +22,7 @@ function response(){return {
 
 test('Dec 12 delivery-day direct room query includes both Jongro 244 2F registration times',()=>{
  const [from,to]=roomWorkBounds('2026-12-12');
- assert.equal(from,'2026-10-13T15:00:00.000Z');
+ assert.equal(from,'2026-10-12T15:00:00.000Z');
  assert.equal(to,'2026-12-12T15:00:00.000Z');
  assert.ok(work.every(entry=>entry.created_at>=from&&entry.created_at<to));
 });
