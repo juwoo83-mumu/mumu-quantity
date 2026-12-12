@@ -64,8 +64,9 @@ test('global selection checks one record, requires exact room/day and NEVER post
  assert.match(panel,/uniqueLegacyRoomForEntry\(entry,rooms\)\?\.id!==room\.id/);
  assert.match(panel,/pendingWorkPickRef\.current=\{roomId:room\.id,roomName:room\.room_name,entry\}/);
  assert.match(panel,/setChosenEntryIds\(\[selection\.entry\.id\]\)/);
- assert.match(panel,/setChosenEntryIds\(\[entry\.id\]\)/);
+ assert.match(panel,/setChosenEntryIds\(old=>old\.includes\(entry\.id\)\?old:\[\.\.\.old,entry\.id\]\)/);
  assert.match(panel,/청구는 아직 진행하지 않았습니다/);
+ assert.match(panel,/setDirectPickedWorks\(previous=>same/);
  const start=panel.indexOf('function selectFromAddressSearch(');
  const end=panel.indexOf('async function relinkDailyWork(',start);
  assert.ok(start>=0&&end>start);
