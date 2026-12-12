@@ -12,6 +12,9 @@ export function useActualTodayEntries(db,accessToken,refresh,workDate){
  useEffect(()=>{
   if(!db||!accessToken||!workDate)return;
   let active=true,requestId=0;
+  // Never label another day's stale response as the newly selected work date.
+  setActualTodayEntries([]);
+  setActualTodayReadAt(null);
   const readWorkDate=async()=>{
    if(!active)return;
    const request=++requestId;
