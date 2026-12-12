@@ -88,6 +88,13 @@ export default function SettlementPanel({db,session}){
  const[pricing,setPricing]=useState([]);
  const[accounts,setAccounts]=useState([]);
  const[dailyEntries,setDailyEntries]=useState([]);
+ // Independent read of the ACTUAL calendar day of quantity registration.
+ // Do not tie this to the chosen delivery date or other settlement fetches.
+ const[actualTodayEntries,setActualTodayEntries]=useState([]);
+ const[actualTodayLoading,setActualTodayLoading]=useState(true);
+ const[actualTodayError,setActualTodayError]=useState('');
+ const[actualTodayReadAt,setActualTodayReadAt]=useState(null);
+ const[showAllActualToday,setShowAllActualToday]=useState(false);
  const[pendingLinkedWork,setPendingLinkedWork]=useState([]);
  const[completedWorkIds,setCompletedWorkIds]=useState([]);
  const[deliveryTargetIds,setDeliveryTargetIds]=useState([]);
@@ -155,6 +162,14 @@ export default function SettlementPanel({db,session}){
  ),[rooms,hostMap,deliveryTargetIds,pendingLinkedWork,completedWorkIds,
     legacyCandidateCounts,query,dayLedger]);
  const completedWorkIdSet=new Set(completedWorkIds);
+ const actualToday= todayKST();
+ const todayQuery=compact(query);
+ const matchingActualToday=useMemo(()=>actualTodayEntries.filter(row=>{
+  if(todayQuery.length<2)return true;
+  const linked=rooms.find(room=>room.id===row.delivery_address_id);
+  return [row.address,linked?.room_name,linked?.alias,linked?.building_address]
+   .some(value=>compact(value).includes(todayQuery));
+ }),[actualTodayEntries,rooms,todayQuery]);
  const recordedTargetCount=new Set(pendingLinkedWork.filter(e=>!completedWorkIdSet.has(e.id))
   .map(e=>e.delivery_address_id).filter(id=>targetRoomIds.has(id))).size;
  const mismatchedTodayWork=useMemo(()=>unmatchedDailyWork(dailyEntries,rooms,hostMap,deliveryTargetIds),
@@ -264,6 +279,45 @@ export default function SettlementPanel({db,session}){
   finally{setLoading(false);}
  }
  useEffect(()=>{if(session?.access_token)load();},[day,refresh,session?.access_token]);
+ // These records are today's REAL quantity registrations, regardless of the
+ // delivery day chosen in the settlement date picker. A failure in the long
+ // history/ledger load must not hide the worker's latest quantity records.
+ useEffect(()=>{
+  if(!db||!session?.access_token)return;
+  let active=true,requestId=0;
+  const readActualToday=async()=>{
+   if(!active)return;
+   const request=++requestId;
+   setActualTodayLoading(true);
+   setActualTodayError('');
+   const today=todayKST();
+   try{
+    const {data,error:readError}=await db.from('entries')
+     .select('id,address,duvet,small,large,created_at,delivery_address_id')
+     .gte('created_at',today+'T00:00:00+09:00')
+     .lt('created_at',isoDaysAfter(today,1)+'T00:00:00+09:00')
+     .order('created_at',{ascending:false}).limit(1000);
+    if(readError)throw readError;
+    if(active&&request===requestId){
+     setActualTodayEntries(data||[]);
+     setActualTodayReadAt(Date.now());
+    }
+   }catch(e){
+    if(active&&request===requestId)setActualTodayError(
+     '오늘 작업내역을 읽지 못했습니다: '+(e.message||'접근 권한을 확인해 주세요'));
+   }finally{
+    if(active&&request===requestId)setActualTodayLoading(false);
+   }
+  };
+  readActualToday();
+  const timer=window.setInterval(()=>{
+   if(document.visibilityState==='visible')readActualToday();
+  },60000);
+  const onFocus=()=>readActualToday();
+  window.addEventListener('focus',onFocus);
+  return()=>{active=false;window.clearInterval(timer);window.removeEventListener('focus',onFocus);};
+ },[db,session?.access_token,refresh]);
+
  // Laundry is recorded between deliveries: refresh pending work from prior
  // dates as well. Only read quantity/completion state, never change billing.
  useEffect(()=>{
@@ -581,10 +635,38 @@ export default function SettlementPanel({db,session}){
     <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>배송리스트 · 작업내역 새로고침</button>
    </div>
    <label className="settlement-primary-search">이번 배송 정산대기 작업·숙소 찾기
-    <input type="search" placeholder="예: 종로244 / 마른내로 / 호스트 이름" value={query} onChange={e=>{setQuery(e.target.value);setShowAllWorkSearch(false)}}/>
+    <input type="search" placeholder="예: 종로244 / 마른내로 / 호스트 이름" value={query} onChange={e=>{setQuery(e.target.value);setShowAllWorkSearch(false);setShowAllActualToday(false)}}/>
    </label>
    <small className="muted">이전 배송 이후 작업한 침구를 이번 배송에 정산합니다. 작업 등록일과 배송일은 다를 수 있습니다. 최근 60일 미정산 기록을 보여주므로 직전 배송 이후 작업인지 확인해 주세요.{workReadAt?' · 기록 확인 '+new Date(workReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</small>
   </div>
+  <section className="settlement-actual-today" aria-label="오늘 실제 수량등록 작업내역">
+   <div className="settlement-unmatched-heading">
+    <h3>오늘 수량등록 작업내역 · {matchingActualToday.length}건{query.trim()?' (주소 검색 결과)':''}</h3>
+    {matchingActualToday.length>8&&<button type="button" onClick={()=>setShowAllActualToday(v=>!v)}>{showAllActualToday?'최근 8건 보기':'전체 '+matchingActualToday.length+'건 보기'}</button>}
+   </div>
+   <p className="muted">{actualToday}에 직원이 입력한 실제 작업기록입니다. 위의 정산일과 별개로 조회합니다. 등록일이 오늘이라고 오늘 배송에 자동 청구되지는 않습니다.{actualTodayReadAt?' · 마지막 조회 '+new Date(actualTodayReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</p>
+   {actualTodayLoading&&<p role="status">오늘 작업내역을 직접 조회하고 있습니다…</p>}
+   {actualTodayError&&<p className="settlement-error" role="alert">{actualTodayError}</p>}
+   {!actualTodayLoading&&!actualTodayError&&!matchingActualToday.length&&
+    <p className="muted">{query.trim()?'검색한 주소의 오늘 등록 작업이 없습니다. 아래 전체 작업주소 검색도 확인해 주세요.':'오늘 등록된 작업이 없습니다.'}</p>}
+   {matchingActualToday.length>0&&<div className="settlement-work-search-results">
+    {(showAllActualToday?matchingActualToday:matchingActualToday.slice(0,8)).map(entry=>{
+     const room=rooms.find(item=>item.id===entry.delivery_address_id);
+     const completed=completedWorkIdSet.has(entry.id);
+     const target=!!room&&targetRoomIds.has(room.id);
+     const alreadyCharged=!!room&&charges.some(row=>row.source_room_id===room.id);
+     const eligible=room&&target&&!completed&&!alreadyCharged&&isWorkWithinSettlementWindow(entry,day);
+     return <div key={entry.id} className="settlement-work-search-item">
+      <strong>{new Date(entry.created_at).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'})} · {room?.room_name||entry.address}</strong>
+      <small>등록 수량: 이불커버 {entry.duvet}개 · 수건 소 {entry.small}개 · 수건 대 {entry.large}개</small>
+      <small>{entry.address}</small>
+      {eligible?<button type="button" disabled={loading||busy} onClick={()=>selectFromAddressSearch(entry,room)}>이 작업을 {day} 배송 정산에 선택</button>:
+       <small>{completed?'이미 정산완료 · 기록은 보존됨':!room?'숙소 ID가 확인되지 않아 선택 보류':!target?'조회만 가능 · 선택 배송일 배송리스트 미포함':alreadyCharged?'이 숙소는 해당 배송일 청구 확정됨':'선택 배송일과 작업일의 허용 범위가 다름'}</small>}
+     </div>;
+    })}
+   </div>}
+   {actualTodayEntries.length>=1000&&<small className="muted">오늘 작업이 1,000건을 초과했습니다. 정확한 주소로 다시 검색해 주세요.</small>}
+  </section>
   {compact(query).length>=2&&<section className="settlement-work-search settlement-work-search-prominent" aria-label="옛 작업주소 직접검색 결과">
    <div className="settlement-unmatched-heading">
     <h3>옛 작업주소 직접검색 · {workSearchLoading?'조회 중…':workSearchRows.length+'건'}</h3>
