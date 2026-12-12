@@ -1,8 +1,18 @@
 -- MuMu Bedding settlement ledger: additive; apply to staging before production.
 -- Deposits are liabilities, not service sales. Never overwrite balances after initialization.
-alter table public.delivery_address_directory
- add column if not exists host_id text,
- add column if not exists host_name text;
+-- Host names stay in an owner-only relation, never in staff-readable address directory.
+create table if not exists public.settlement_host_map (
+ room_id text primary key references public.delivery_address_directory(id),
+ host_id text not null,
+ host_name text not null default '',
+ updated_at timestamptz not null default now()
+);
+alter table public.settlement_host_map enable row level security;
+revoke all on public.settlement_host_map from public,anon,authenticated;
+grant select on public.settlement_host_map to authenticated;
+drop policy if exists owner_read_settlement_hosts on public.settlement_host_map;
+create policy owner_read_settlement_hosts on public.settlement_host_map
+ for select to authenticated using ((select public.is_owner()));
 
 create table if not exists public.settlement_room_modes (
  room_id text primary key references public.delivery_address_directory(id),
@@ -100,14 +110,16 @@ create or replace function public.settlement_account_for_room(p_room_id text)
 returns text language plpgsql stable security invoker set search_path='' as $fn$
 declare r public.delivery_address_directory%rowtype;
 declare is_separate boolean;
+declare host text;
 begin
  select * into r from public.delivery_address_directory where id=p_room_id and active=true;
  if not found then raise exception '배송 숙소별칭 목록에 없는 숙소입니다'; end if;
  select separate_balance into is_separate from public.settlement_room_modes where room_id=p_room_id;
- if coalesce(is_separate,false) or coalesce(btrim(r.host_id),'')='' then
+ select host_id into host from public.settlement_host_map where room_id=p_room_id;
+ if coalesce(is_separate,false) or coalesce(btrim(host),'')='' then
   return 'room:'||p_room_id;
  end if;
- return 'host:'||r.host_id;
+ return 'host:'||host;
 end;
 $fn$;
 revoke all on function public.settlement_account_for_room(text) from public,anon;
@@ -118,12 +130,14 @@ returns text language plpgsql security definer set search_path='' as $fn$
 declare r public.delivery_address_directory%rowtype;
 declare old_key text;
 declare new_key text;
+declare host text;
 begin
  if not public.is_owner() then raise exception '사업주 전용 기능입니다'; end if;
  select * into r from public.delivery_address_directory where id=p_room_id and active;
  if not found then raise exception '등록된 숙소를 선택해 주세요'; end if;
  old_key:=public.settlement_account_for_room(p_room_id);
- new_key:=case when p_separate or coalesce(r.host_id,'')='' then 'room:'||p_room_id else 'host:'||r.host_id end;
+ select host_id into host from public.settlement_host_map where room_id=p_room_id;
+ new_key:=case when p_separate or coalesce(host,'')='' then 'room:'||p_room_id else 'host:'||host end;
  if old_key<>new_key and exists(
   select 1 from public.settlement_ledger where source_room_id=p_room_id and entry_type in ('charge','refund')
  ) then raise exception '이미 정산된 숙소입니다. 잔액 이관을 먼저 처리해야 계정을 분리·통합할 수 있습니다'; end if;
@@ -139,15 +153,18 @@ returns text language plpgsql security definer set search_path='' as $fn$
 declare r public.delivery_address_directory%rowtype;
 declare key text;
 declare v public.settlement_accounts%rowtype;
+declare host text;
+declare host_label text;
 begin
  if not public.is_owner() then raise exception '사업주 전용 기능입니다'; end if;
  if p_balance is null or abs(p_balance)>100000000000 then raise exception '초기 잔액 금액을 확인해 주세요'; end if;
  select * into r from public.delivery_address_directory where id=p_room_id and active;
  if not found then raise exception '등록된 숙소를 선택해 주세요'; end if;
  key:=public.settlement_account_for_room(p_room_id);
+ select m.host_id,m.host_name into host,host_label from public.settlement_host_map m where m.room_id=p_room_id;
  insert into public.settlement_accounts(account_key,account_label,host_id,room_id,revenue_category)
- values(key,case when left(key,5)='host:' then coalesce(nullif(r.host_name,''),r.room_name) else r.room_name end,
-        r.host_id,case when left(key,5)='room:' then p_room_id else null end,
+ values(key,case when left(key,5)='host:' then coalesce(nullif(host_label,''),r.room_name) else r.room_name end,
+        host,case when left(key,5)='room:' then p_room_id else null end,
         case when lower(r.room_name)='sk' then 'sk' else 'airbnb' end)
  on conflict(account_key) do nothing;
  select * into v from public.settlement_accounts where account_key=key for update;
