@@ -1,17 +1,7 @@
 import React,{useEffect,useMemo,useState} from 'react';
 
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-const krw=n=>Number(n||0).toLocaleString('ko-KR')+'원';
-const amount=n=>/^-?\d{1,12}$/.test(String(n).trim())?Number(n):null;
-const countValue=n=>/^\d{1,6}$/.test(String(n).trim())?Number(n):0;
-const coverAmount=n=>n===0?0:n===1?12000:15000+Math.floor((n-2)/2)*7000+(n-2)%2*3000;
-const totalAmount=q=>coverAmount(q.duvet)+q.small*700+q.large*900+(q.duvet===0&&q.small+q.large>0?4000:0);
-const summaryText=(q,balance)=>{
- const parts=[q.duvet>0?'이불 '+(q.duvet/2)+'세트':null,
-  q.small>0?'수건 소 '+q.small:null,
-  q.large>0?(q.small>0?'대 ':'수건 대 ')+q.large:null].filter(Boolean);
- return parts.join(', ')+(parts.length?', ':'')+'잔액 '+krw(balance)+(balance<20000?'\n입금 확인 부탁드려요':'');
-};
+import {krw,settlementCharge,settlementCopyText,revenueFromLedger} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
 const categories={airbnb:'에어비앤비 매출',sk:'SK 제외',personal:'개인고객 제외',other:'기타 제외'};
 const isoDaysBefore=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10)};
@@ -54,8 +44,7 @@ export default function SettlementPanel({db,session}){
  const isCompleted=!!selected&&completedIds.has(selected.id);
  const billed=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const charges=dayLedger.filter(row=>row.entry_type==='charge');
- const eligibleRevenue=charges.filter(row=>row.revenue_category==='airbnb')
-   .reduce((sum,row)=>sum-Number(row.signed_amount),0);
+ const eligibleRevenue=revenueFromLedger(dayLedger);
  const currentCounts=useMemo(()=>{
   if(!chosenEntryIds.length)return {duvet:countValue(counts.duvet),small:countValue(counts.small),large:countValue(counts.large)};
   const chosen=new Set(chosenEntryIds);
@@ -63,7 +52,7 @@ export default function SettlementPanel({db,session}){
    duvet:tot.duvet+row.duvet,small:tot.small+row.small,large:tot.large+row.large
   }),{duvet:0,small:0,large:0});
  },[chosenEntryIds,entries,counts]);
- const estimated=totalAmount(currentCounts);
+ const estimated=settlementCharge(currentCounts);
  const searchResults=useMemo(()=>{
   const q=query.trim().toLocaleLowerCase('ko-KR');
   return rooms.filter(row=>!q||
@@ -78,7 +67,7 @@ export default function SettlementPanel({db,session}){
  const canCharge=!!selected&&isCompleted&&planExists&&isInitialized&&!billed&&estimated>0;
  const availableEntries=entries.filter(x=>!billedEntries.includes(x.id));
  const lastCharge=accountLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId&&row.delivery_date===day);
- const copyText=lastCharge&&selectedPaidBalance!==null?summaryText(lastCharge,selectedPaidBalance):'';
+ const copyText=lastCharge&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'';
 
  async function load(){
   setLoading(true);setError('');
