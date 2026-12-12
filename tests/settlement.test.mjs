@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {coverPrice,settlementCharge,settlementCopyText,revenueFromLedger} from '../src/settlementMath.js';
+import {coverPrice,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady} from '../src/settlementMath.js';
 
 test('cover unit billing follows existing owner work-entry rules',()=>{
  for(const [qty,price] of [[0,0],[1,12000],[2,15000],[3,18000],[4,22000],[5,25000],[6,29000]])
@@ -31,4 +31,13 @@ test('charging is revenue; deposits and excluded SK/personal are not',()=>{
 test('invalid quantities cannot generate a charge',()=>{
  assert.throws(()=>settlementCharge({duvet:-1,small:0,large:0}));
  assert.throws(()=>settlementCharge({duvet:1.5,small:0,large:0}));
+});
+
+test('same-day charges open at 13:00 KST, independently of delivery completion',()=>{
+ const at1259=new Date('2026-12-12T03:59:59Z');
+ const at1300=new Date('2026-12-12T04:00:00Z');
+ assert.equal(settlementReady('2026-12-12',at1259),false);
+ assert.equal(settlementReady('2026-12-12',at1300),true);
+ assert.equal(settlementReady('2026-12-11',at1259),true);
+ assert.equal(settlementReady('2026-12-13',at1300),false);
 });
