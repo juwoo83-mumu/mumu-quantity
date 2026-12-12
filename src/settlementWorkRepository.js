@@ -7,7 +7,7 @@ export async function loadLegacyRows(db,day){
  const collected=[];
  for(let offset=0;offset<5000;offset+=1000){
   const {data,error}=await db.from('entries')
-   .select('id,address,duvet,small,large,created_at,delivery_address_id')
+   .select(WORK_COLUMNS)
    .is('delivery_address_id',null)
    .gte('created_at',isoDaysBefore(day,60)+'T00:00:00+09:00')
    .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00')
@@ -25,7 +25,7 @@ export async function loadLinkedWorkRows(db,day){
  const rows=[];
  for(let offset=0;offset<10000;offset+=1000){
   const {data,error}=await db.from('entries')
-   .select('id,address,duvet,small,large,created_at,delivery_address_id')
+   .select(WORK_COLUMNS)
    .not('delivery_address_id','is',null)
    .gte('created_at',isoDaysBefore(day,60)+'T00:00:00+09:00')
    .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00')
