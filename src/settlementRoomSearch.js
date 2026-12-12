@@ -32,3 +32,26 @@ export function possiblyDuplicateRoomIds(room,rooms){
  return rooms.filter(other=>other.id!==room.id&&other.source==='dispatch'&&other.active!==false
   &&buildingKey(other.building_address)===building&&unitKey(other)===unit);
 }
+
+// Today's work must appear in the settlement queue even if not yet charged.
+// Match by the *exact* room ID (not shared prepaid account or building alone).
+// Query is normalized in matchingSettlementRooms, so "종로244" finds "종로 244-1".
+export function todaySettlementWorkRooms(rooms,hostMap,targetIds,entries,query,dayLedger){
+ const target=new Set(targetIds);
+ const totals=new Map();
+ for(const row of entries){
+  if(!target.has(row.delivery_address_id))continue;
+  const old=totals.get(row.delivery_address_id)||{workCount:0,duvet:0,small:0,large:0};
+  totals.set(row.delivery_address_id,{
+   workCount:old.workCount+1,
+   duvet:old.duvet+(Number(row.duvet)||0),
+   small:old.small+(Number(row.small)||0),
+   large:old.large+(Number(row.large)||0)
+  });
+ }
+ return matchingSettlementRooms(rooms,hostMap,targetIds,query,dayLedger)
+  .filter(room=>target.has(room.id)&&totals.has(room.id))
+  .map(room=>({...room,...totals.get(room.id)}))
+  .sort((a,b)=>b.workCount-a.workCount||
+   String(a.room_name||'').localeCompare(String(b.room_name||''),'ko'));
+}

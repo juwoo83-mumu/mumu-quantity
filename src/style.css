@@ -341,3 +341,10 @@
 .hr-location-recovery>button{width:max-content;max-width:100%;padding:9px 13px;min-height:40px}
 .hr-location-recovery-help{margin:0;line-height:1.65;border-radius:8px;border:1px solid #e6c995;background:#fffaf0;padding:12px;font-size:13px;color:#6b4314;overflow-wrap:anywhere;white-space:normal}
 @media(max-width:550px){.hr-location-recovery>button{width:100%}}
+
+/* Put the owner's active daily work search before the full dispatch list. */
+.settlement-primary-search{display:grid;gap:7px;margin:12px 0 8px;font-size:14px;font-weight:700;color:#20445f}
+.settlement-primary-search input{width:100%;min-width:0;border:1px solid #a7c9e2;border-radius:9px;padding:12px;font-size:16px;background:#fff;color:inherit}
+.settlement-primary-search input:focus{outline:2px solid #8ac8ef;outline-offset:1px}
+.settlement-intro>small.muted{display:block;line-height:1.5;margin-bottom:6px}
+.settlement-today-matched button small{line-height:1.55}
