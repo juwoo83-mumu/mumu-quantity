@@ -1,53 +1,49 @@
 import {useEffect,useState} from 'react';
 import {compact} from './deliveryAddresses.js';
-import {todayKST,isoDaysAfter} from './settlementDates.js';
 
-// Fetches the actual KST registration day independent of chosen delivery day.
-export function useActualTodayEntries(db,accessToken,refresh){
+// Independent, owner-authorized read by the actual WORK DATE (KST).
+// A service-side read is not blocked by a stale dispatch-target snapshot,
+// large history results, or the browser's direct entries/RLS query.
+export function useActualTodayEntries(db,accessToken,refresh,workDate){
  const[actualTodayEntries,setActualTodayEntries]=useState([]);
  const[actualTodayLoading,setActualTodayLoading]=useState(true);
  const[actualTodayError,setActualTodayError]=useState('');
  const[actualTodayReadAt,setActualTodayReadAt]=useState(null);
- // These records are today's REAL quantity registrations, regardless of the
- // delivery day chosen in the settlement date picker. A failure in the long
- // history/ledger load must not hide the worker's latest quantity records.
  useEffect(()=>{
-  if(!db||!accessToken)return;
+  if(!db||!accessToken||!workDate)return;
   let active=true,requestId=0;
-  const readActualToday=async()=>{
+  const readWorkDate=async()=>{
    if(!active)return;
    const request=++requestId;
    setActualTodayLoading(true);
    setActualTodayError('');
-   const today=todayKST();
    try{
-    const {data,error:readError}=await db.from('entries')
-     .select('id,address,duvet,small,large,created_at,delivery_address_id')
-     .gte('created_at',today+'T00:00:00+09:00')
-     .lt('created_at',isoDaysAfter(today,1)+'T00:00:00+09:00')
-     .order('created_at',{ascending:false}).limit(1000);
-    if(readError)throw readError;
+    const response=await fetch('/api/settlement-work-by-day?date='+encodeURIComponent(workDate),{
+     method:'GET',headers:{Authorization:'Bearer '+accessToken},cache:'no-store'
+    });
+    const payload=await response.json();
+    if(!response.ok)throw new Error(payload?.error||'작업 등록일 조회 오류');
+    if(payload?.date!==workDate||!Array.isArray(payload.entries))
+     throw new Error('서버 작업내역의 조회 날짜가 일치하지 않습니다.');
     if(active&&request===requestId){
-     setActualTodayEntries(data||[]);
+     setActualTodayEntries(payload.entries);
      setActualTodayReadAt(Date.now());
     }
    }catch(e){
-    if(active&&request===requestId)setActualTodayError(
-     '오늘 작업내역을 읽지 못했습니다: '+(e.message||'접근 권한을 확인해 주세요'));
+    if(active&&request===requestId)
+     setActualTodayError('작업 등록일 '+workDate+' 조회 오류: '+(e.message||'작업 데이터 조회 실패'));
    }finally{
     if(active&&request===requestId)setActualTodayLoading(false);
    }
   };
-  readActualToday();
+  readWorkDate();
   const timer=window.setInterval(()=>{
-   if(document.visibilityState==='visible')readActualToday();
+   if(document.visibilityState==='visible')readWorkDate();
   },60000);
-  const onFocus=()=>readActualToday();
+  const onFocus=()=>readWorkDate();
   window.addEventListener('focus',onFocus);
   return()=>{active=false;window.clearInterval(timer);window.removeEventListener('focus',onFocus);};
- },[db,accessToken,refresh]);
-
-
+ },[db,accessToken,refresh,workDate]);
  return {actualTodayEntries,actualTodayLoading,actualTodayError,actualTodayReadAt};
 }
 
