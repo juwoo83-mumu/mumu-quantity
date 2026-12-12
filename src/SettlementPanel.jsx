@@ -2,6 +2,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {suggestedUnlinkedEntries,searchUnlinkedEntries} from './settlementCandidates.js';
 import {matchingSettlementRooms,possiblyDuplicateRoomIds} from './settlementRoomSearch.js';
 import {compact} from './deliveryAddresses.js';
+import {unmatchedDailyWork} from './settlementWorkIdentity.js';
 
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount} from './settlementMath.js';
@@ -72,6 +73,7 @@ export default function SettlementPanel({db,session}){
  const[workSearchRows,setWorkSearchRows]=useState([]);
  const[workSearchLoading,setWorkSearchLoading]=useState(false);
  const[workSearchError,setWorkSearchError]=useState('');
+ const[showUnmatchedWork,setShowUnmatchedWork]=useState(false);
  const[selectedRoomId,setSelectedRoomId]=useState('');
  const[initialInput,setInitialInput]=useState('');
  const[topUpInput,setTopUpInput]=useState('');
@@ -98,6 +100,10 @@ export default function SettlementPanel({db,session}){
  const dailyRoomIds=new Set(dailyEntries.map(entry=>entry.delivery_address_id).filter(Boolean));
  const targetRoomIds=new Set(deliveryTargetIds);
  const recordedTargetCount=deliveryTargetIds.filter(id=>dailyRoomIds.has(id)).length;
+ const matchedTodayRooms=rooms.filter(room=>targetRoomIds.has(room.id)&&dailyRoomIds.has(room.id))
+  .sort((a,b)=>String(a.room_name).localeCompare(String(b.room_name),'ko'));
+ const mismatchedTodayWork=useMemo(()=>unmatchedDailyWork(dailyEntries,rooms,hostMap,deliveryTargetIds),
+  [dailyEntries,rooms,hostMap,deliveryTargetIds]);
  const waitingForOne= !settlementReady(day,new Date(nowTick));
  const billed=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const refunded=!!billed&&dayLedger.some(row=>row.entry_type==='refund'&&row.reversal_of===billed.id);
@@ -168,7 +174,7 @@ export default function SettlementPanel({db,session}){
      db.from('settlement_room_modes').select('room_id,separate_balance').limit(5000),
      db.from('settlement_balances').select('*').limit(5000),
      db.from('settlement_ledger').select('*').eq('delivery_date',day).limit(5000),
-     db.from('entries').select('id,delivery_address_id').gte('created_at',day+'T00:00:00+09:00')
+     db.from('entries').select('id,address,duvet,small,large,created_at,delivery_address_id').gte('created_at',day+'T00:00:00+09:00')
        .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00').limit(5000),
      loadLegacyRows(db,day)
    ]);
@@ -241,6 +247,26 @@ export default function SettlementPanel({db,session}){
  function choose(roomId){
   setSelectedRoomId(roomId);setLegacyQuery('');setInitialInput('');setTopUpInput('');setTopUpNote('');
   setAdjustInput('');setAdjustNote('');setNotice('');setError('');
+ }
+ async function relinkDailyWork(entry,target){
+  if(!entry||!target||busy)return;
+  const msg='작업 '+entry.address+' (이불 '+entry.duvet+'개)을\\n'
+   +target.room_name+' 배송리스트 숙소 ID로 연결할까요?\\n'
+   +'동일 주소·호실·호스트인지 확인해 주세요. 금액을 청구하거나 잔액을 차감하지는 않습니다.';
+  if(!window.confirm(msg))return;
+  setBusy(true);setError('');setNotice('');
+  try{
+   const {data,error:e}=await db.rpc('settlement_relink_work_entry',{
+    p_entry_id:entry.id,p_room_id:target.id,p_day:day
+   });
+   if(e)throw e;
+   if(!data)throw Error('작업내역 연결 결과를 확인할 수 없습니다.');
+   setNotice('수량 작업내역을 '+target.room_name+' 숙소와 연결했습니다. 청구는 아직 진행하지 않았습니다.');
+   setSelectedRoomId(target.id);
+   setQuery('');
+   setRefresh(v=>v+1);
+  }catch(e){setError('숙소 연결 수정 실패: '+(e.message||'배송리스트를 확인해 주세요'));}
+  finally{setBusy(false);}
  }
  async function act(name,values,success){
   if(busy)return;
@@ -362,6 +388,39 @@ export default function SettlementPanel({db,session}){
   {syncWarning&&<p className="settlement-warning" role="status">{syncWarning}</p>}
   {error&&<p className="settlement-error" role="alert">{error}</p>}
   {notice&&<p className="settlement-success" role="status">{notice}</p>}
+  {matchedTodayRooms.length>0&&<section className="settlement-today-matched">
+   <h3>{day} 작업이 등록된 정산 대상 · {matchedTodayRooms.length}곳</h3>
+   <div className="settlement-today-chips">
+    {matchedTodayRooms.map(room=>{
+     const work=dailyEntries.filter(e=>e.delivery_address_id===room.id);
+     return <button key={room.id} type="button"
+      disabled={loading||busy}
+      onClick={()=>choose(room.id)}>
+      <strong>{room.room_name}</strong>
+      <small>작업 {work.length}건 · 이불 {work.reduce((sum,e)=>sum+(Number(e.duvet)||0),0)}개</small>
+     </button>;
+    })}
+   </div>
+  </section>}
+  {mismatchedTodayWork.length>0&&<section className="settlement-unmatched-work" aria-label="정산 배송리스트와 연결되지 않은 작업">
+   <div className="settlement-unmatched-heading">
+    <h3>{day} 배송리스트와 연결되지 않은 오늘 작업 · {mismatchedTodayWork.length}건</h3>
+    <button type="button" onClick={()=>setShowUnmatchedWork(v=>!v)}>
+     {showUnmatchedWork?'간단히 보기':'전체 보기'}
+    </button>
+   </div>
+   <p className="muted">다른 날짜에 배송하는 작업일 수도 있으므로 자동 청구하거나 이동하지 않습니다. 같은 호실을 다시 등록한 경우에만 대표자가 연결할 수 있습니다.</p>
+   <div className="settlement-unmatched-list">
+    {(showUnmatchedWork?mismatchedTodayWork:mismatchedTodayWork.slice(0,5)).map(e=><div key={e.id} className="settlement-unmatched-row">
+     <span><strong>{e.address}</strong> · 이불 {e.duvet} / 수건 소 {e.small} / 대 {e.large}
+      <small>현재 숙소: {rooms.find(r=>r.id===e.delivery_address_id)?.room_name||'숙소 연결 없음'}</small>
+     </span>
+     {e.possibleRoom?<button type="button" disabled={busy} onClick={()=>relinkDailyWork(e,e.possibleRoom)}>
+      {e.possibleRoom.room_name}에 연결
+     </button>:<small>자동으로 안전한 동일 숙소를 확인할 수 없어 연결하지 않았습니다.</small>}
+    </div>)}
+   </div>
+  </section>}
   <div className="settlement-layout">
    <section className="settlement-rooms">
     <h3>{day} 배송리스트 · 정산대상 숙소</h3>
