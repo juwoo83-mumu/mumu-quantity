@@ -70,6 +70,7 @@ export default function SettlementPanel({db,session}){
  const[entries,setEntries]=useState([]);
  const[billedEntries,setBilledEntries]=useState([]);
  const[settledEntries,setSettledEntries]=useState([]);
+ const[refundedWorkEntries,setRefundedWorkEntries]=useState([]);
  const[confirmedReceipt,setConfirmedReceipt]=useState(null);
  const[query,setQuery]=useState('');
  const[workSearchRows,setWorkSearchRows]=useState([]);
@@ -227,8 +228,8 @@ export default function SettlementPanel({db,session}){
  },[db,query,session?.access_token,refresh]);
  useEffect(()=>{const timer=setInterval(()=>setNowTick(Date.now()),30000);return()=>clearInterval(timer);},[]);
  useEffect(()=>{
-  if(!selectedRoomId){setEntries([]);setAccountLedger([]);setBilledEntries([]);setSettledEntries([]);return;}
-  setError('');setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');setSettledEntries([]);
+  if(!selectedRoomId){setEntries([]);setAccountLedger([]);setBilledEntries([]);setSettledEntries([]);setRefundedWorkEntries([]);return;}
+  setError('');setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');setSettledEntries([]);setRefundedWorkEntries([]);
   let stop=false;
   Promise.all([
    db.from('entries').select('id,address,duvet,small,large,created_at,delivery_address_id')
@@ -239,7 +240,10 @@ export default function SettlementPanel({db,session}){
    db.from('settlement_ledger').select('*').eq('account_key',accountKey)
      .order('created_at',{ascending:false}).limit(100),
    db.from('settlement_charge_entries').select('entry_id,charge_id').limit(5000),
-   loadPriorCompleted(db)
+   loadPriorCompleted(db),
+   billed?.id?db.from('settlement_refund_restored_work')
+     .select('entry_id,completion_kind,original_charge_id')
+     .eq('original_charge_id',billed.id).limit(5000):Promise.resolve({data:[],error:null})
   ]).then(async result=>{
    if(stop)return;
    const bad=result.find(x=>x.error);
@@ -248,7 +252,15 @@ export default function SettlementPanel({db,session}){
    setAccountLedger(result[1].data||[]);
    const links=result[2].data||[];
    const prior=result[3]||[];
+   const restored=result[4].data||[];
    setBilledEntries([...links.map(x=>x.entry_id),...prior.map(x=>x.entry_id)]);
+   if(restored.length){
+    const restoredFlags=new Map(restored.map(x=>[x.entry_id,x.completion_kind]));
+    const restoredWork=await loadWorkByIds(db,restored.map(x=>x.entry_id));
+    if(!stop)setRefundedWorkEntries(restoredWork.map(row=>({
+      ...row,restoredKind:restoredFlags.get(row.id)
+    })));
+   }else if(!stop)setRefundedWorkEntries([]);
    const currentLinks=[
     ...links.filter(row=>row.charge_id===billed?.id).map(row=>({id:row.entry_id,autoPrior:false})),
     ...prior.filter(row=>row.charge_id===billed?.id).map(row=>({id:row.entry_id,autoPrior:true}))
@@ -358,7 +370,7 @@ export default function SettlementPanel({db,session}){
   if(note===null)return;
   if(note.trim().length<4){setError('취소 사유를 4글자 이상 작성해 주세요');return;}
   if(!window.confirm('이 숙소의 '+day+' 청구 '+krw(-Number(billed.signed_amount))+'을(를) 환불 처리할까요? 원래 청구는 이력에 남습니다.'))return;
-  act('settlement_refund_charge',{p_charge_id:billed.id,p_note:note},'청구 취소와 잔액 복구를 기록했습니다.');
+  act('settlement_refund_charge',{p_charge_id:billed.id,p_note:note},'청구 취소·잔액 복구·완료된 작업내역의 미정산 복구까지 처리했습니다.');
  }
  async function getConfirmedReceipt(roomId,receiptDay){
   const {data,error:readError}=await db.rpc('settlement_get_receipt',{p_room_id:roomId,p_day:receiptDay});
@@ -592,13 +604,21 @@ export default function SettlementPanel({db,session}){
      <h4>{day} 수량 기준 정산</h4>
      <p className="muted">{targetRoomIds.has(selected.id)?'이 숙소는 선택일 배송리스트 정산대상입니다.':'이 숙소는 검색으로 조회한 숙소이며 선택일 배송리스트에는 없습니다.'} 최근 기록을 검색할 수 있으며, 청구 확정은 선택일 배송리스트 대상에 한해 오후 1시 이후 가능합니다.</p>
      {billed?<div>
-       <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}{Number(billed.extra_amount)>0?' · 추가금 '+krw(billed.extra_amount):''}{Number(billed.discount_amount)>0?' · 할인 '+krw(billed.discount_amount):''}</p>
-       {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 복구 (사유 필수)</button>}
-       <h4>정산완료 작업내역 · {settledEntries.length}건</h4>
-       {settledEntries.length?settledEntries.map(entry=><p key={entry.id} className="muted">
+       <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구 취소 완료 · 잔액과 작업 완료 표시가 복구됐습니다.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}{Number(billed.extra_amount)>0?' · 추가금 '+krw(billed.extra_amount):''}{Number(billed.discount_amount)>0?' · 할인 '+krw(billed.discount_amount):''}</p>
+       {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 및 작업 복구 (사유 필수)</button>}
+       {refunded&&<div className="settlement-refunded-work" aria-label="청구 취소로 복구된 작업내역">
+        <h4>미정산으로 복구된 작업내역 · {refundedWorkEntries.length}건</h4>
+        {refundedWorkEntries.length?refundedWorkEntries.map(entry=><p key={entry.id} className="muted">
+         <strong>{entry.restoredKind==='auto_prior'?'이전 자동완료 취소 · 미정산 복구':'청구 포함 작업 취소 · 미정산 복구'}</strong>
+         {' · '+new Date(entry.created_at).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'})+' · '+entry.address+' · 이불 '+entry.duvet+' / 소 '+entry.small+' / 대 '+entry.large}
+        </p>):<p className="muted">복구된 작업이 없거나 수량을 직접 입력한 청구입니다.</p>}
+        <small className="muted">기존 청구 및 환불 기록은 보존되고 작업 수량은 변경하지 않습니다. 동일 날짜 재청구는 현재 제한되며, 재정산 전에 날짜를 확인해 주세요.</small>
+       </div>}
+       {!refunded&&<h4>정산완료 작업내역 · {settledEntries.length}건</h4>}
+       {!refunded&&(settledEntries.length?settledEntries.map(entry=><p key={entry.id} className="muted">
         <strong>{refunded?'정산취소 이력':entry.autoPrior?'이전 내역 완료 · 청구 제외':'이번 청구 포함'}</strong> · {entry.created_at.slice(0,10)} · {entry.address} · 이불 {entry.duvet} / 소 {entry.small} / 대 {entry.large}
-       </p>):<p className="muted">작업내역을 선택하지 않고 수량을 직접 입력해 정산한 건입니다.</p>}
-       <small>선택한 수량만 이번 청구액에 포함됩니다. 같은 숙소로 확실히 식별되는 이전 미정산 내역은 추가 청구 없이 완료 처리합니다. 모호한 주소는 자동으로 처리하지 않습니다.</small>
+       </p>):<p className="muted">작업내역을 선택하지 않고 수량을 직접 입력해 정산한 건입니다.</p>)}
+       {!refunded&&<small>선택한 수량만 이번 청구액에 포함됩니다. 같은 숙소로 확실히 식별되는 이전 미정산 내역은 추가 청구 없이 완료 처리합니다. 모호한 주소는 자동으로 처리하지 않습니다.</small>}
       </div>:
      <form className="settlement-form" onSubmit={charge}>
       <h4>청구 수량 확인</h4>
