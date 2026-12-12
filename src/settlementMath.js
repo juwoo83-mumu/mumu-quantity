@@ -13,5 +13,7 @@ export const settlementCopyText=(q,balance)=>{
  ].filter(Boolean);
  return parts.join(', ')+(parts.length?', ':'')+'잔액 '+krw(balance)+(balance<20000?'\n입금 확인 부탁드려요':'');
 };
-export const revenueFromLedger=rows=>rows.filter(row=>row.entry_type==='charge'&&row.revenue_category==='airbnb')
+// Net service sales only: deposits, opening balances and manual corrections are not sales.
+export const revenueFromLedger=rows=>rows
+ .filter(row=>['charge','refund'].includes(row.entry_type)&&row.revenue_category==='airbnb')
  .reduce((sum,row)=>sum-Number(row.signed_amount),0);
