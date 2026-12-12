@@ -48,7 +48,7 @@ export default async function handler(req,res){
     const id=String(r?.id??'').trim();
     const address=String(r?.address??'').trim();
     const name=String(r?.name??'').trim();
-    if(!id||!address||address.length>500||name.length>300||ids.has(id))
+    if(!id||!name||address.length>500||name.length>300||ids.has(id))
      throw new Error('배송 주소록 숙소 정보가 누락되거나 중복되었습니다.');
     ids.add(id);
     return {id,address,name,active:r.active===true};
