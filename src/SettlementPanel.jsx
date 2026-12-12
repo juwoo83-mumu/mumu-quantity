@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
-import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom} from './settlementCandidates.js';
+import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom,isWorkWithinSettlementWindow} from './settlementCandidates.js';
 import {matchingSettlementRooms,possiblyDuplicateRoomIds} from './settlementRoomSearch.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
 import {uniqueHistoricalRoomCandidates,pendingSettlementWorkRooms} from './settlementPendingWork.js';
@@ -9,7 +9,7 @@ import {loadLegacyRows,loadLinkedWorkRows,loadChargeWorkLocks,loadPriorCompleted
 import {useActualTodayEntries,useSettlementWorkSearch} from './useSettlementWorkFeeds.js';
 import {useSettlementRoomWork} from './useSettlementRoomWork.js';
 import {settlementSelectableEntries} from './settlementSelectableEntries.js';
-import {ActualTodayWorkSection,HistoricalWorkSearchSection} from './SettlementWorkSections.jsx';
+import {ActualTodayWorkSection,HistoricalWorkSearchSection,RoomOldWorkHistorySearch} from './SettlementWorkSections.jsx';
 import {workSelectionStatus} from './settlementWorkSelection.js';
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
@@ -82,8 +82,12 @@ export default function SettlementPanel({db,session}){
  const selectedRoomWork=useSettlementRoomWork(session?.access_token,selectedRoomId,day,refresh);
  const {actualTodayEntries,actualTodayLoading,actualTodayError,actualTodayReadAt}=
   useActualTodayEntries(db,session?.access_token,refresh,workDate);
- const {workSearchRows,workSearchLoading,workSearchError}=
+ const {workSearchRows,workSearchCompletedIds,workSearchTruncated,workSearchLoading,workSearchError}=
   useSettlementWorkSearch(db,session?.access_token,refresh,query);
+ const {workSearchRows:legacySearchRows,workSearchCompletedIds:legacySearchCompletedIds,
+  workSearchTruncated:legacySearchTruncated,workSearchLoading:legacySearchLoading,
+  workSearchError:legacySearchError}=
+  useSettlementWorkSearch(db,session?.access_token,refresh,legacyQuery);
  const[showAdjust,setShowAdjust]=useState(false);
  const selected=rooms.find(room=>room.id===selectedRoomId);
  const host=hostMap.find(row=>row.room_id===selectedRoomId);
@@ -96,6 +100,9 @@ export default function SettlementPanel({db,session}){
  const roomDiscount=Number(pricing.find(row=>row.room_id===selectedRoomId)?.recurring_discount||0);
  const current=accounts.find(row=>row.account_key===accountKey);
  const hasHostMapping=selected?.source==='special'||!!host?.host_id||!!linkForSelected;
+ const sameHostOtherRooms=selected&&host?.host_id
+  ?rooms.filter(room=>room.id!==selected.id&&room.source==='dispatch'&&room.active!==false
+   &&hostMap.some(link=>link.room_id===room.id&&link.host_id===host.host_id)):[];
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
   const targetRoomIds=new Set(deliveryTargetIds);
  const legacyCandidateCounts=useMemo(()=>uniqueHistoricalRoomCandidates(
@@ -106,7 +113,10 @@ export default function SettlementPanel({db,session}){
   legacyCandidateCounts,query,dayLedger
  ),[rooms,hostMap,deliveryTargetIds,pendingLinkedWork,completedWorkIds,
     legacyCandidateCounts,query,dayLedger]);
- const completedWorkIdSet=new Set(completedWorkIds);
+ const completedWorkIdSet=new Set([
+  ...completedWorkIds,...selectedRoomWork.completedEntryIds,
+  ...workSearchCompletedIds,...legacySearchCompletedIds
+ ]);
  const actualToday=workDate;
  const matchingActualToday=useMemo(()=>filterActuallyRegisteredToday(actualTodayEntries,rooms,query),
   [actualTodayEntries,rooms,query]);
@@ -119,13 +129,20 @@ export default function SettlementPanel({db,session}){
  const billed=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const refunded=!!billed&&dayLedger.some(row=>row.entry_type==='refund'&&row.reversal_of===billed.id);
  const charges=dayLedger.filter(row=>row.entry_type==='charge');
- const workSelectionContext={day,rooms,targetRoomIds,completedWorkIdSet,charges};
+ const workSelectionContext={day,rooms,hostMap,targetRoomIds,completedWorkIdSet,charges};
  const eligibleRevenue=revenueFromLedger(dayLedger);
  const suggestedEntries=useMemo(()=>suggestedUnlinkedEntries(recentUnlinked,selected,rooms),
   [recentUnlinked,selectedRoomId,rooms]);
- const foundEntries=useMemo(()=>legacyWorkForRoom(
-   searchUnlinkedEntries(recentUnlinked,legacyQuery),selected,rooms
-  ),[recentUnlinked,legacyQuery,selectedRoomId,rooms]);
+ const legacyRoomHistory=useMemo(()=>legacyWorkForRoom(legacySearchRows,selected,rooms),
+  [legacySearchRows,selectedRoomId,rooms]);
+ const foundEntries=useMemo(()=>{
+  const recent=searchUnlinkedEntries(recentUnlinked,legacyQuery);
+  return legacyWorkForRoom([...new Map([...legacySearchRows,...recent]
+   .map(row=>[row.id,row])).values()],selected,rooms)
+   .filter(row=>isWorkWithinSettlementWindow(row,day)
+    &&!completedWorkIdSet.has(row.id));
+ },[legacySearchRows,recentUnlinked,legacyQuery,selectedRoomId,rooms,day,
+  completedWorkIds,legacySearchCompletedIds,workSearchCompletedIds,selectedRoomWork.completedEntryIds]);
  const suggestionIds=new Set(suggestedEntries.map(row=>row.id));
  const availableEntries=useMemo(()=>{
   const selectedHistorical=legacyWorkForRoom(
@@ -136,12 +153,14 @@ export default function SettlementPanel({db,session}){
     ||uniqueLegacyRoomForEntry(row,rooms)?.id===selectedRoomId));
   return settlementSelectableEntries({
    entries,serverRoomEntries:selectedRoomWork.rows,suggestedEntries,foundEntries,
-   selectedHistorical,selectedDirect,billedEntries,completedWorkIds,
+   selectedHistorical,selectedDirect,billedEntries,
+   completedWorkIds:[...completedWorkIds,...workSearchCompletedIds,...legacySearchCompletedIds],
    serverCompletedIds:selectedRoomWork.completedEntryIds
   });
  },[entries,selectedRoomWork.rows,selectedRoomWork.completedEntryIds,
    suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries,
-   completedWorkIds,selectedRoomId,rooms,directPickedWorks]);
+   completedWorkIds,workSearchCompletedIds,legacySearchCompletedIds,
+   selectedRoomId,rooms,directPickedWorks]);
  const currentCounts=useMemo(()=>{
   if(!chosenEntryIds.length)return {duvet:countValue(counts.duvet),small:countValue(counts.small),large:countValue(counts.large)};
   const chosen=new Set(chosenEntryIds);
@@ -518,6 +537,7 @@ export default function SettlementPanel({db,session}){
   <HistoricalWorkSearchSection
    query={query} workSearchLoading={workSearchLoading}
    workSearchRows={workSearchRows} workSearchError={workSearchError}
+   workSearchCompletedIds={workSearchCompletedIds} workSearchTruncated={workSearchTruncated}
    showAllWorkSearch={showAllWorkSearch} onToggleAll={()=>setShowAllWorkSearch(v=>!v)}
    selectionContext={workSelectionContext} onSelect={selectFromAddressSearch}
    disabled={busy||loading}
@@ -591,6 +611,13 @@ export default function SettlementPanel({db,session}){
     {!selected?<p className="muted">왼쪽에서 정산할 호스트·숙소를 선택해 주세요.</p>:!hasHostMapping?<p className="settlement-warning">이 숙소의 호스트 연결 정보가 아직 없습니다. 호스트별 잔액이 숙소별 잔액으로 잘못 생성되지 않도록 정산을 보류합니다. 주소록을 새로고침해 주세요.</p>:<>
      <h3>{selected.room_name}</h3>
      <p className="muted">{host?.host_name||'호스트 연결 확인 필요'} · {selected.building_address||'배송 주소 미등록'} · 숙소 ID {selected.id.slice(-8)}</p>
+     {sameHostOtherRooms.length>0&&<div className="settlement-same-host-rooms" aria-label="같은 호스트의 다른 숙소">
+      <strong>같은 호스트의 다른 숙소 · 작업은 각 호실별로 구분됩니다</strong>
+      <div className="settlement-today-chips">{sameHostOtherRooms.map(room=>
+       <button type="button" key={room.id} disabled={busy||loading}
+        onClick={()=>choose(room.id)}>{room.room_name} 작업·정산 보기</button>)}</div>
+      <small>같은 호스트라도 다른 층 작업은 자동 합산되지 않습니다. 잔액 공유 여부는 정산 설정에서 별도로 확인해 주세요.</small>
+     </div>}
      {!targetRoomIds.has(selected.id)&&<p className="settlement-warning" role="status">선택한 {day} 배송리스트에 포함되지 않은 숙소입니다. 등록된 작업내역은 조회할 수 있지만 청구는 확정할 수 없습니다. 날짜 또는 배송관리 숙소별칭을 확인해 주세요.</p>}
      {similarLinkedCount>0&&<p className="settlement-warning" role="status">이 주소·호실과 유사한 다른 숙소 ID({similarRoomIds.map(other=>other.room_name).join(', ')})에 최근 60일 미정산 작업내역 {similarLinkedCount}건이 등록돼 있습니다. 두 숙소 ID가 다르므로 자동 합산·청구하지 않습니다. 수량관리와 배송리스트의 숙소 연결을 확인해 주세요.</p>}
      <div className="settlement-field">
@@ -667,6 +694,13 @@ export default function SettlementPanel({db,session}){
      <hr/>
      <h4>{day} 수량 기준 정산</h4>
      <p className="muted">{targetRoomIds.has(selected.id)?'이 숙소는 선택일 배송리스트 정산대상입니다.':'이 숙소는 검색으로 조회한 숙소이며 선택일 배송리스트에는 없습니다.'} 최근 기록을 검색할 수 있으며, 청구 확정은 선택일 배송리스트 대상에 한해 오후 1시 이후 가능합니다.</p>
+     <RoomOldWorkHistorySearch key={selected.id}
+      query={legacyQuery} onChange={setLegacyQuery}
+      roomName={selected.room_name} day={day} rows={legacyRoomHistory}
+      allCount={legacySearchRows.length} loading={legacySearchLoading}
+      error={legacySearchError} truncated={legacySearchTruncated}
+      finishedWorkIds={completedWorkIdSet}
+     />
      {billed?<div>
        <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구 취소 완료 · 잔액과 작업 완료 표시가 복구됐습니다.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}{Number(billed.extra_amount)>0?' · 추가금 '+krw(billed.extra_amount):''}{Number(billed.discount_amount)>0?' · 할인 '+krw(billed.discount_amount):''}</p>
        {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 및 작업 복구 (사유 필수)</button>}
@@ -690,10 +724,6 @@ export default function SettlementPanel({db,session}){
       {selectedRoomWork.loading&&<p role="status">선택 숙소 작업내역을 서버에서 별도로 조회하는 중입니다…</p>}
       {selectedRoomWork.error&&<p className="settlement-warning" role="alert">{selectedRoomWork.error} 기존 조회에 성공한 작업은 계속 표시합니다.</p>}
       {selectedRoomWork.readAt&&<p className="muted">숙소별 작업 직접조회: 총 {selectedRoomWork.rows.length}건 · 미정산 {selectedRoomWork.rows.filter(row=>!selectedRoomWork.completedEntryIds.includes(row.id)).length}건 · {new Date(selectedRoomWork.readAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'})} 확인</p>}
-      <label>선택 숙소의 옛 작업주소 직접 검색 · 다른 층 기록 제외
-       <input type="search" placeholder="예: 종로244-1 2층" value={legacyQuery} onChange={e=>setLegacyQuery(e.target.value)}/>
-      </label>
-      {legacyQuery.trim()&&<p className="muted">이 숙소·호실로 확실하게 확인되는 작업만 표시합니다. 다른 층 작업은 별도 숙소로 선택해 주세요.</p>}
       {availableEntries.length>0?<fieldset id="settlement-entry-selection" className="settlement-entry-picks">
        <legend>정산할 작업내역 선택 · 과거 내역 함께 선택 가능</legend>
        {availableEntries.map(entry=><label key={entry.id}>

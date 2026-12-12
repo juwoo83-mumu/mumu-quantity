@@ -1,6 +1,7 @@
 import React from 'react';
 import {compact} from './deliveryAddresses.js';
-import {uniqueLegacyRoomForEntry} from './settlementCandidates.js';
+import {uniqueLegacyRoomForEntry,isWorkWithinSettlementWindow} from './settlementCandidates.js';
+import {groupedHistoricalWork} from './settlementHistorySearch.js';
 import {workSelectionStatus} from './settlementWorkSelection.js';
 
 // A shared, read-only work row. Clicking selects a record for review, never bills.
@@ -57,7 +58,7 @@ export function ActualTodayWorkSection({
 // The owner's historical address search shows old and still-unlinked entries,
 // but never silently guesses a floor or charges a balance.
 export function HistoricalWorkSearchSection({
- query,workSearchLoading,workSearchRows,workSearchError,showAllWorkSearch,
+ query,workSearchLoading,workSearchRows,workSearchError,workSearchCompletedIds=[],workSearchTruncated=false,showAllWorkSearch,
  onToggleAll,selectionContext,onSelect,disabled
 }){
  if(compact(query).length<2)return null;
@@ -66,7 +67,16 @@ export function HistoricalWorkSearchSection({
    <h3>옛 작업주소 직접검색 · {workSearchLoading?'조회 중…':workSearchRows.length+'건'}</h3>
    {workSearchRows.length>8&&<button type="button" onClick={onToggleAll}>{showAllWorkSearch?'최근 8건만 보기':'전체 '+workSearchRows.length+'건 보기'}</button>}
   </div>
-  <p className="muted">작업 날짜와 배송일은 다를 수 있습니다. 숙소·호실이 확인된 미정산 기록만 선택할 수 있습니다. 선택만으로 청구되지 않습니다.</p>
+  <p className="muted">전체 작업 원본을 날짜 제한 없이 검색합니다. 작업 날짜와 배송일은 다를 수 있습니다. 같은 호스트라도 2층·3층 작업은 별도로 구분하며, 정산완료·오래된 작업도 조회만 가능합니다. 청구는 직접 선택 후 확정해야 합니다.</p>
+  {workSearchTruncated&&<p className="settlement-warning" role="status">검색 결과가 너무 많아 최신 500건까지만 보여줍니다. 주소와 층·호실을 더 입력해 주세요.</p>}
+  {workSearchRows.length>0&&<div className="settlement-history-room-groups" aria-label="원본 작업내역 호실별 분류">
+   {groupedHistoricalWork(workSearchRows,selectionContext.rooms,
+    selectionContext.hostMap||[],workSearchCompletedIds).map(group=>
+    <div key={group.roomId} className="settlement-history-group">
+     <strong>{group.roomName} · {group.count}건</strong>
+     <small>{group.hostName?'호스트 '+group.hostName+' · ':''}정산완료 {group.completed}건 · 미완료 {group.pending}건</small>
+    </div>)}
+  </div>}
   {workSearchError&&<p className="settlement-error" role="alert">작업내역 검색 오류: {workSearchError}</p>}
   {!workSearchLoading&&!workSearchError&&!workSearchRows.length&&<p className="muted">주소에 일치하는 작업이 없습니다. 검색어를 바꿔 주세요.</p>}
   {!!workSearchRows.length&&<div className="settlement-work-search-results">
@@ -78,6 +88,50 @@ export function HistoricalWorkSearchSection({
      selectionContext={selectionContext} onSelect={onSelect} disabled={disabled}/>
    )}
   </div>}
-  {workSearchRows.length>=200&&<small className="muted">최신 200건만 표시합니다. 층·호실까지 입력해 좁혀 주세요.</small>}
+
+ </section>;
+}
+
+/**
+ * Selected lodging's FULL historical raw work search. This stays visible after
+ * charging (outside the charge form) and never merges another floor's quantities.
+ * Read-only history rows intentionally include completed and pre-window records.
+ */
+export function RoomOldWorkHistorySearch({
+ query,onChange,roomName,day,rows=[],allCount=0,loading,error,truncated,
+ finishedWorkIds=new Set()
+}){
+ const[expanded,setExpanded]=React.useState(false);
+ const searching=compact(query).length>=2;
+ const done=rows.filter(entry=>finishedWorkIds.has(entry.id)).length;
+ const inWindow=rows.filter(entry=>!finishedWorkIds.has(entry.id)
+  &&isWorkWithinSettlementWindow(entry,day)).length;
+ const visible=expanded?rows:rows.slice(0,8);
+ return <section className="settlement-room-old-history" aria-label="선택 숙소 옛 작업주소 전체 검색">
+  <h4>선택 숙소의 옛 작업주소 전체 검색 · {roomName}</h4>
+  <label>옛 주소 일부 입력 (띄어쓰기·특수문자 무시)
+   <input type="search" placeholder="예: 종로244 / 244-1 / 마른내로"
+    value={query} onChange={event=>{onChange(event.target.value);setExpanded(false)}}/>
+  </label>
+  <small className="muted">등록된 모든 날짜의 원본 작업주소를 검색합니다. 완료된 작업도 확인할 수 있지만 재청구되지 않습니다. 같은 호스트의 다른 층은 제외합니다.</small>
+  {searching&&<>
+   {loading&&<p role="status">전체 작업 원본에서 주소를 검색하고 있습니다…</p>}
+   {error&&<p className="settlement-warning" role="alert">{error}</p>}
+   {!loading&&!error&&<p className="muted">전체 원본 {truncated?'최신 500건까지':allCount+'건'} 중
+    이 숙소·호실 기록 <strong>{rows.length}건</strong> · 완료 {done}건 ·
+    선택 배송일 기준 미완료·최근 60일 <strong>{inWindow}건</strong></p>}
+   {rows.length>8&&<button type="button" className="settlement-plain"
+    onClick={()=>setExpanded(value=>!value)}>{expanded?'최근 8건 보기':'이 호실 전체 '+rows.length+'건 보기'}</button>}
+   {rows.length>0&&<div className="settlement-work-search-results">
+    {visible.map(entry=><div key={entry.id} className="settlement-work-search-item">
+     <strong>{new Date(entry.created_at).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'})} · {entry.address}</strong>
+     <small>이불 {entry.duvet}개 · 수건 소 {entry.small}개 · 대 {entry.large}개</small>
+     <small>{finishedWorkIds.has(entry.id)?'정산완료 · 재청구 제외':
+      !isWorkWithinSettlementWindow(entry,day)?'선택 배송일 기준 60일 범위 밖 · 조회만 가능':
+      '미완료 기록 · 아래 정산할 작업내역에서 날짜를 확인해 선택'}</small>
+    </div>)}
+   </div>}
+   {!loading&&!error&&rows.length===0&&<p className="muted">원본에 일치하는 주소가 없거나 이 숙소·호실의 기록으로 특정되지 않았습니다. 띄어쓰기 없는 주소나 층·호실을 확인해 주세요.</p>}
+  </>}
  </section>;
 }

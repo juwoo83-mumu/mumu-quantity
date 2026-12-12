@@ -357,3 +357,19 @@
 .settlement-actual-today .settlement-work-search-results{max-height:440px}
 .settlement-actual-today .settlement-work-search-item{border-color:#bfd8e8}
 @media(max-width:550px){.settlement-actual-today{padding:11px}.settlement-actual-today .settlement-work-search-item button{width:100%}}
+
+/* Owner settlement: full-history lookup stays distinct from charge selection. */
+.settlement-history-room-groups{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}
+.settlement-history-group{display:flex;flex-direction:column;gap:3px;background:#f6fbff;border:1px solid #d5e7f2;border-radius:9px;padding:9px 11px;min-width:150px}
+.settlement-history-group strong{font-size:13px;color:#254d64}
+.settlement-history-group small{font-size:12px;color:#506775}
+.settlement-room-old-history{border:1px solid #bfd9e9;background:#f8fcff;border-radius:12px;padding:12px;margin:13px 0 18px}
+.settlement-room-old-history h4{margin:0 0 10px;color:#254d64}
+.settlement-room-old-history label{display:flex;flex-direction:column;gap:6px}
+.settlement-room-old-history input[type="search"]{width:100%;max-width:100%;box-sizing:border-box}
+.settlement-room-old-history .settlement-work-search-results{max-height:420px;overflow:auto}
+.settlement-room-old-history .settlement-work-search-item{border-color:#d5e7f2}
+.settlement-same-host-rooms{border:1px solid #d7e8f1;border-radius:10px;padding:10px;margin:12px 0}
+.settlement-same-host-rooms strong{display:block;font-size:13px;margin-bottom:7px}
+.settlement-same-host-rooms small{display:block;margin-top:6px;color:#586a74}
+@media(max-width:550px){.settlement-history-room-groups{display:block}.settlement-history-group{margin-bottom:7px}.settlement-room-old-history{padding:10px}}

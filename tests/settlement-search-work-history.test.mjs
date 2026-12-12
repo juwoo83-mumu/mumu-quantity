@@ -8,6 +8,7 @@ const sql=readFileSync(new URL('../sql/20261212_search_actual_settlement_work_hi
 const ui=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
 const sections=readFileSync(new URL('../src/SettlementWorkSections.jsx',import.meta.url),'utf8');
 const hooks=readFileSync(new URL('../src/useSettlementWorkFeeds.js',import.meta.url),'utf8');
+const server=readFileSync(new URL('../api/settlement-work-history.js',import.meta.url),'utf8');
 const statusSource=readFileSync(new URL('../src/settlementWorkSelection.js',import.meta.url),'utf8');
 
 test('marne address searches match whitespace-variant historic work',()=>{
@@ -36,8 +37,10 @@ test('work history search is owner-only, read-only, all dates, and bounded',()=>
 });
 
 test('owner search displays unlinked and old raw work in a dedicated component',()=>{
- assert.match(hooks,/db\.rpc\('settlement_search_work_entries'/);
- assert.match(hooks,/p_query:query,p_limit:200/);
+ assert.match(hooks,/\/api\/settlement-work-history\?q=/);
+ assert.match(hooks,/setWorkSearchRows\(payload\.entries\)/);
+ assert.match(server,/admin\.from\('entries'\)/);
+ assert.match(server,/historyRowMatches\(entry,term\)/);
  assert.match(sections,/옛 작업주소 직접검색 결과/);
  assert.match(sections,/작업 날짜와 배송일은 다를 수 있습니다/);
  assert.match(sections,/호실·숙소 ID 확인 필요/);
