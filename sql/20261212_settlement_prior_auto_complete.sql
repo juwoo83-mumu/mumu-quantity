@@ -24,7 +24,7 @@ create policy owner_read_settlement_prior_completed
 -- Stable normalizer for exact room-identity comparisons only.
 create or replace function public.settlement_address_key(p_value text)
 returns text language sql immutable security invoker set search_path='' as $fn$
- select pg_catalog.regexp_replace(pg_catalog.lower(pg_catalog.coalesce(p_value,'')),
+ select pg_catalog.regexp_replace(pg_catalog.lower(coalesce(p_value,'')),
   '[^0-9a-z가-힣]','','g')
 $fn$;
 revoke all on function public.settlement_address_key(text) from public,anon,authenticated;
