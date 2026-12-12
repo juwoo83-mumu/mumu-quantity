@@ -100,7 +100,7 @@ export default function SettlementPanel({db,session}){
  const groupedRoomIds=[groupAnchor,...groupMembers.map(row=>row.room_id)];
  const roomDiscount=Number(pricing.find(row=>row.room_id===selectedRoomId)?.recurring_discount||0);
  const current=accounts.find(row=>row.account_key===accountKey);
- const hasHostMapping=selected?.source==='special'||!!host?.host_id;
+ const hasHostMapping=selected?.source==='special'||!!host?.host_id||!!linkForSelected;
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
  const dailyRoomIds=new Set(dailyEntries.map(entry=>entry.delivery_address_id).filter(Boolean));
  const targetRoomIds=new Set(deliveryTargetIds);
@@ -416,12 +416,35 @@ export default function SettlementPanel({db,session}){
      {!targetRoomIds.has(selected.id)&&<p className="settlement-warning" role="status">선택한 {day} 배송리스트에 포함되지 않은 숙소입니다. 등록된 작업내역은 조회할 수 있지만 청구는 확정할 수 없습니다. 날짜 또는 배송관리 숙소별칭을 확인해 주세요.</p>}
      {similarLinkedCount>0&&<p className="settlement-warning" role="status">이 주소·호실과 유사한 다른 숙소 ID({similarRoomIds.map(other=>other.room_name).join(', ')})에 당일 작업내역 {similarLinkedCount}건이 등록돼 있습니다. 두 숙소 ID가 다르므로 자동 합산·청구하지 않습니다. 수량관리와 배송리스트의 숙소 연결을 확인해 주세요.</p>}
      <div className="settlement-field">
-      <label>잔액 관리 단위
-       <select value={separate||!host?.host_id?'room':'host'} disabled={busy||!host?.host_id} onChange={e=>setScope(e.target.value==='room')}>
-        <option value="host">호스트 공동잔액</option><option value="room">이 숙소만 별도 잔액</option>
-       </select>
+      <label className="settlement-scope-checkbox">
+       <input type="checkbox" checked={separate||!host?.host_id}
+        disabled={busy||!host?.host_id||!!linkForSelected||groupMembers.length>0}
+        onChange={e=>setScope(e.target.checked)}/>
+       <span>숙소별 잔액 관리</span>
       </label>
-      <p className="muted">같은 호스트의 숙소는 기본적으로 공동잔액을 사용합니다. 변경 시 과거 잔액은 자동 이전되지 않습니다.</p>
+      <p className="muted">선택 시 기본적으로 이 숙소만의 잔액을 사용합니다. 아래에서 다른 숙소를 연결하면 둘 이상의 숙소가 잔액 하나를 공유합니다. 이전 잔액은 자동 이관되지 않습니다.</p>
+      {linkForSelected&&<div className="settlement-linked-room">
+       <p>현재 공동 정산 그룹: <strong>{rooms.find(row=>row.id===groupAnchor)?.room_name||groupAnchor}</strong></p>
+       <p className="muted">대표 숙소의 잔액을 사용합니다. 각 숙소의 작업내역과 청구 기록은 별도 보관됩니다.</p>
+       <button type="button" disabled={busy} onClick={unlinkSharedRoom}>이 숙소 공동 정산 연결 해제</button>
+      </div>}
+      {separate&&!linkForSelected&&<div className="settlement-shared-room-manager">
+       <strong>함께 잔액을 사용할 숙소 선택</strong>
+       <p className="muted">노란대문·파란대문처럼 여러 숙소를 한 잔액으로 관리할 때 사용합니다. 연결하기 전에 기존 충전 잔액과 청구 이력을 확인해 주세요.</p>
+       {groupMembers.length>0&&<div className="settlement-linked-names">
+        {groupMembers.map(item=><span key={item.room_id}>{rooms.find(row=>row.id===item.room_id)?.room_name||item.room_id}</span>)}
+       </div>}
+       <form className="settlement-link-form" onSubmit={linkSharedRoom}>
+        <select aria-label="같이 정산할 숙소 선택" required disabled={busy} value={roomToLink} onChange={e=>setRoomToLink(e.target.value)}>
+         <option value="">다른 숙소 선택</option>
+         {rooms.filter(row=>row.source==='dispatch'&&row.active!==false&&row.id!==groupAnchor&&
+          !groupedRoomIds.includes(row.id)&&!sharedLinks.some(item=>item.room_id===row.id))
+          .map(row=><option key={row.id} value={row.id}>{row.room_name} · {hostMap.find(item=>item.room_id===row.id)?.host_name||'호스트 미연결'}</option>)}
+        </select>
+        <button disabled={!roomToLink||busy} type="submit">선택 숙소 연결</button>
+       </form>
+       <small className="muted">다른 계정에 이미 초기 잔액·청구 이력이 있으면 안전을 위해 연결을 차단하며, 별도의 잔액 이관이 필요합니다.</small>
+      </div>}
      </div>
      <div className="settlement-balance">
       <span>현재 이용 가능 잔액</span>
@@ -450,10 +473,21 @@ export default function SettlementPanel({db,session}){
       </form>}
      </>}
      <hr/>
+     <form className="settlement-form settlement-pricing-settings" onSubmit={saveRecurringDiscount}>
+      <h4>숙소별 매회 할인 설정</h4>
+      <p className="muted">이 숙소는 앞으로 청구할 때마다 설정한 금액만큼 덜 차감됩니다. 예: 3,000원 설정 시 매회 3,000원 할인.</p>
+      <label>매회 할인액 (원)
+       <input type="number" min="0" max="100000" step="1" value={discountInput}
+        onChange={e=>setDiscountInput(e.target.value)} disabled={busy}/>
+      </label>
+      <button type="submit" disabled={busy}>매회 할인액 저장</button>
+      <small className="muted">현재 저장: {krw(roomDiscount)} · 기존에 확정된 청구와 잔액은 변경하지 않습니다.</small>
+     </form>
+     <hr/>
      <h4>{day} 수량 기준 정산</h4>
      <p className="muted">{targetRoomIds.has(selected.id)?'이 숙소는 선택일 배송리스트 정산대상입니다.':'이 숙소는 검색으로 조회한 숙소이며 선택일 배송리스트에는 없습니다.'} 최근 기록을 검색할 수 있으며, 청구 확정은 선택일 배송리스트 대상에 한해 오후 1시 이후 가능합니다.</p>
      {billed?<div>
-       <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}</p>
+       <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}{Number(billed.extra_amount)>0?' · 추가금 '+krw(billed.extra_amount):''}{Number(billed.discount_amount)>0?' · 할인 '+krw(billed.discount_amount):''}</p>
        {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 복구 (사유 필수)</button>}
        <h4>정산완료 작업내역 · {settledEntries.length}건</h4>
        {settledEntries.length?settledEntries.map(entry=><p key={entry.id} className="muted">
@@ -484,7 +518,25 @@ export default function SettlementPanel({db,session}){
          onChange={e=>setCounts(old=>({...old,[key]:e.target.value}))} placeholder="0"/>
        </label>)}
       </div>
-      <div className="settlement-charge-estimate"><span>청구 예정</span><strong>{krw(estimated)}</strong></div>
+      <div className="settlement-form-extra">
+       <h4>이번 청구에만 적용할 추가금</h4>
+       <p className="muted">예: 단건 추가 배송비 8,000원. 저장된 매회 할인과 다르게 이 청구 건에만 합산됩니다.</p>
+       <label>단건 추가금 (원)
+        <input type="number" min="0" max="100000000" step="1"
+         value={extraInput} onChange={e=>setExtraInput(e.target.value)} placeholder="예: 8000"/>
+       </label>
+       {extraAmount>0&&<label>추가금 사유 (필수)
+        <input type="text" maxLength="300" value={extraReason}
+         onChange={e=>setExtraReason(e.target.value)} placeholder="예: 단건 추가 배송비"/>
+       </label>}
+      </div>
+      <div className="settlement-charge-breakdown">
+       <span>기본 수량 청구: {krw(settlementCharge(currentCounts))}</span>
+       <span>단건 추가금: +{krw(extraAmount||0)}</span>
+       <span>숙소 매회 할인: -{krw(roomDiscount)}</span>
+      </div>
+      <div className="settlement-charge-estimate"><span>최종 청구 예정</span><strong>{krw(estimated)}</strong></div>
+      {estimated<=0&&(roomDiscount>0||extraAmount>0)&&<p className="settlement-warning">청구액이 0원 이하입니다. 수량과 매회 할인 설정을 확인해 주세요.</p>}
       <p>청구 후 예상 잔액: <strong>{balanceAfter===null?'초기 잔액 등록 필요':krw(balanceAfter)}</strong></p>
       <label>정산 메모 (선택)<input value={chargeNote} onChange={e=>setChargeNote(e.target.value)}
         placeholder="필요한 경우에만 메모를 남기세요" /></label>
