@@ -11,8 +11,18 @@ import {ActualTodayWorkSection,HistoricalWorkSearchSection} from './SettlementWo
 import {workSelectionStatus} from './settlementWorkSelection.js';
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
+const initialWorkDate=()=>{
+ const candidate=new URLSearchParams(window.location.search).get('workDate');
+ const now=todayKST();
+ if(typeof candidate!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(candidate))return now;
+ const date=new Date(candidate+'T00:00:00Z');
+ return !Number.isNaN(date.valueOf())&&date.toISOString().slice(0,10)===candidate
+  &&candidate<=now&&candidate>=isoDaysBefore(now,30)?candidate:now;
+};
+const initialWorkSearch=()=>String(new URLSearchParams(window.location.search).get('workQuery')||'').slice(0,100);
 export default function SettlementPanel({db,session}){
  const[day,setDay]=useState(todayKST);
+ const[workDate,setWorkDate]=useState(initialWorkDate);
  const[rooms,setRooms]=useState([]);
  const[hostMap,setHostMap]=useState([]);
  const[modes,setModes]=useState([]);
@@ -38,7 +48,7 @@ export default function SettlementPanel({db,session}){
  const[settledEntries,setSettledEntries]=useState([]);
  const[refundedWorkEntries,setRefundedWorkEntries]=useState([]);
  const[confirmedReceipt,setConfirmedReceipt]=useState(null);
- const[query,setQuery]=useState('');
+ const[query,setQuery]=useState(initialWorkSearch);
  
  const[showAllWorkSearch,setShowAllWorkSearch]=useState(false);
  const[directPickedWorks,setDirectPickedWorks]=useState([]);
@@ -65,7 +75,7 @@ export default function SettlementPanel({db,session}){
  const[notice,setNotice]=useState('');
  const[refresh,setRefresh]=useState(0);
  const {actualTodayEntries,actualTodayLoading,actualTodayError,actualTodayReadAt}=
-  useActualTodayEntries(db,session?.access_token,refresh);
+  useActualTodayEntries(db,session?.access_token,refresh,workDate);
  const {workSearchRows,workSearchLoading,workSearchError}=
   useSettlementWorkSearch(db,session?.access_token,refresh,query);
  const[showAdjust,setShowAdjust]=useState(false);
@@ -91,7 +101,7 @@ export default function SettlementPanel({db,session}){
  ),[rooms,hostMap,deliveryTargetIds,pendingLinkedWork,completedWorkIds,
     legacyCandidateCounts,query,dayLedger]);
  const completedWorkIdSet=new Set(completedWorkIds);
- const actualToday= todayKST();
+ const actualToday=workDate;
  const matchingActualToday=useMemo(()=>filterActuallyRegisteredToday(actualTodayEntries,rooms,query),
   [actualTodayEntries,rooms,query]);
  const actualTodayTotals=useMemo(()=>actualTodayWorkTotals(matchingActualToday),[matchingActualToday]);
@@ -479,13 +489,14 @@ export default function SettlementPanel({db,session}){
    <p className="muted">이곳은 에어비앤비 숙소 정산 전용입니다. SK 호텔·개인고객 매출은 여기서 정산하지 않습니다. 대상은 날짜별 배송리스트를 기준으로 하며, 당일 오후 1시 이후 수량 확인 후 청구할 수 있습니다. 충전금은 매출이 아닙니다.</p>
    <p className={waitingForOne?'settlement-warning':'settlement-success'} role="status">{waitingForOne?'당일 정산은 오후 1시부터 확정 가능합니다. (현재 대기)':'선택일은 오후 1시 정산 기준을 지났습니다. 수량 확인 후 청구할 수 있습니다.'}</p>
    <div className="settlement-toolbar">
-    <label>정산일 <input type="date" value={day} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{setSelectedRoomId('');setDay(e.target.value)}}/></label>
+    <label>배송 정산일 <input type="date" value={day} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{setSelectedRoomId('');setDay(e.target.value)}}/></label>
+    <label>작업 등록일 조회 <input type="date" aria-label="작업 등록일 조회" value={workDate} min={isoDaysBefore(todayKST(),30)} max={todayKST()} onChange={e=>{setWorkDate(e.target.value);setShowAllActualToday(false)}}/></label>
     <button type="button" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>배송리스트 · 작업내역 새로고침</button>
    </div>
    <label className="settlement-primary-search">이번 배송 정산대기 작업·숙소 찾기
     <input type="search" placeholder="예: 종로244 / 마른내로 / 호스트 이름" value={query} onChange={e=>{setQuery(e.target.value);setShowAllWorkSearch(false);setShowAllActualToday(false)}}/>
    </label>
-   <small className="muted">이전 배송 이후 작업한 침구를 이번 배송에 정산합니다. 작업 등록일과 배송일은 다를 수 있습니다. 최근 60일 미정산 기록을 보여주므로 직전 배송 이후 작업인지 확인해 주세요.{workReadAt?' · 기록 확인 '+new Date(workReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</small>
+   <small className="muted">작업 등록일을 선택하면 그날 직원이 등록한 작업을 바로 조회합니다. 실제 배송 정산일은 별도로 선택합니다. 이전 배송 이후 작업한 침구를 이번 배송에 정산합니다. 작업 등록일과 배송일은 다를 수 있습니다. 최근 60일 미정산 기록을 보여주므로 직전 배송 이후 작업인지 확인해 주세요.{workReadAt?' · 기록 확인 '+new Date(workReadAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'}):''}</small>
   </div>
   <ActualTodayWorkSection
    actualToday={actualToday} actualTodayEntries={actualTodayEntries}
