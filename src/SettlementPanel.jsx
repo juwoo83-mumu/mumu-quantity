@@ -42,6 +42,7 @@ export default function SettlementPanel({db,session}){
  const[accountLedger,setAccountLedger]=useState([]);
  const[entries,setEntries]=useState([]);
  const[billedEntries,setBilledEntries]=useState([]);
+ const[settledEntries,setSettledEntries]=useState([]);
  const[query,setQuery]=useState('');
  const[selectedRoomId,setSelectedRoomId]=useState('');
  const[initialInput,setInitialInput]=useState('');
@@ -86,7 +87,6 @@ export default function SettlementPanel({db,session}){
    .sort((a,b)=>b.created_at.localeCompare(a.created_at))
    .slice(0,120);
  },[entries,suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries]);
- const unlinkedChosen=availableEntries.filter(row=>chosenEntryIds.includes(row.id)&&!row.delivery_address_id);
  const currentCounts=useMemo(()=>{
   if(!chosenEntryIds.length)return {duvet:countValue(counts.duvet),small:countValue(counts.small),large:countValue(counts.large)};
   const chosen=new Set(chosenEntryIds);
@@ -155,7 +155,7 @@ export default function SettlementPanel({db,session}){
  useEffect(()=>{if(session?.access_token)load();},[day,refresh,session?.access_token]);
  useEffect(()=>{const timer=setInterval(()=>setNowTick(Date.now()),30000);return()=>clearInterval(timer);},[]);
  useEffect(()=>{
-  if(!selectedRoomId){setEntries([]);setAccountLedger([]);setBilledEntries([]);return;}
+  if(!selectedRoomId){setEntries([]);setAccountLedger([]);setBilledEntries([]);setSettledEntries([]);return;}
   setError('');setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');
   let stop=false;
   Promise.all([
@@ -166,17 +166,28 @@ export default function SettlementPanel({db,session}){
      .order('created_at',{ascending:false}).limit(120),
    db.from('settlement_ledger').select('*').eq('account_key',accountKey)
      .order('created_at',{ascending:false}).limit(100),
-   db.from('settlement_charge_entries').select('entry_id').limit(5000)
+   db.from('settlement_charge_entries').select('entry_id,charge_id').limit(5000)
   ]).then(result=>{
    if(stop)return;
    const bad=result.find(x=>x.error);
    if(bad)throw bad.error;
    setEntries(result[0].data||[]);
    setAccountLedger(result[1].data||[]);
-   setBilledEntries((result[2].data||[]).map(x=>x.entry_id));
+   const links=result[2].data||[];
+   setBilledEntries(links.map(x=>x.entry_id));
+   const linkedToThisCharge=links.filter(row=>row.charge_id===billed?.id).map(row=>row.entry_id);
+   if(!linkedToThisCharge.length){setSettledEntries([]);return;}
+   // Query by billed IDs so older dates are explicitly shown as settled.
+   db.from('entries').select('id,address,duvet,small,large,created_at')
+    .in('id',linkedToThisCharge).order('created_at',{ascending:false}).limit(100)
+    .then(({data,error})=>{
+     if(stop)return;
+     if(error)throw error;
+     setSettledEntries(data||[]);
+    }).catch(e=>{if(!stop)setError(e.message||'정산완료 기록을 불러오지 못했습니다');});
   }).catch(e=>{if(!stop)setError(e.message||'작업 내역을 찾지 못했습니다');});
   return()=>{stop=true;};
- },[selectedRoomId,accountKey,day,refresh]);
+ },[selectedRoomId,accountKey,day,refresh,billed?.id]);
 
  function choose(roomId){
   setSelectedRoomId(roomId);setLegacyQuery('');setInitialInput('');setTopUpInput('');setTopUpNote('');
@@ -236,14 +247,12 @@ export default function SettlementPanel({db,session}){
  async function charge(e){
   e.preventDefault();
   if(!canCharge){setError('초기 잔액·매출 분류·청구 수량을 확인해 주세요');return;}
-  if((!chosenEntryIds.length||unlinkedChosen.length>0)&&chargeNote.trim().length<4){setError('직접 입력 또는 숙소 미연결 기록 사용 시 확인 사유를 4글자 이상 작성해 주세요');return;}
-  if(unlinkedChosen.length&&!window.confirm('숙소 ID가 없는 과거 작업내역 '+unlinkedChosen.length+'건을 '+selected.room_name+'의 수량으로 사용합니다. 주소와 수량을 대조했나요?'))return;
   const note='정산일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated);
-  if(!window.confirm(note+'\n기존 잔액에서 차감하고 확정할까요? 같은 숙소·날짜는 중복 청구할 수 없습니다.'))return;
+  if(!window.confirm(note+'\n선택한 작업내역 '+chosenEntryIds.length+'건(과거 내역 포함)을 정산완료로 기록하고 잔액에서 차감할까요?'))return;
   if(await act('settlement_confirm_charge',{
     p_room_id:selected.id,p_day:day,p_entry_ids:chosenEntryIds,
     p_duvet:currentCounts.duvet,p_small:currentCounts.small,p_large:currentCounts.large,p_note:chargeNote
-  },'청구를 확정하고 고객 잔액에 반영했습니다')){
+  },'청구를 확정하고 선택한 과거 작업내역을 포함해 모두 정산완료 처리했습니다')){
    setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');
   }
  }
@@ -347,6 +356,11 @@ export default function SettlementPanel({db,session}){
      {billed?<div>
        <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}</p>
        {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 복구 (사유 필수)</button>}
+       <h4>이번 정산에 포함된 작업내역 · {settledEntries.length}건</h4>
+       {settledEntries.length?settledEntries.map(entry=><p key={entry.id} className="muted">
+        <strong>{refunded?'정산취소 이력':'정산완료'}</strong> · {entry.created_at.slice(0,10)} · {entry.address} · 이불 {entry.duvet} / 소 {entry.small} / 대 {entry.large}
+       </p>):<p className="muted">작업내역을 선택하지 않고 수량을 직접 입력해 정산한 건입니다.</p>}
+       <small>과거 날짜의 작업내역도 이번 청구에 포함되었다면 정산완료로 보관되며, 다음 청구 후보에서 제외됩니다.</small>
       </div>:
      <form className="settlement-form" onSubmit={charge}>
       <h4>청구 수량 확인</h4>
@@ -355,15 +369,15 @@ export default function SettlementPanel({db,session}){
        <input type="search" placeholder="예: 종로244-1 2층" value={legacyQuery} onChange={e=>setLegacyQuery(e.target.value)}/>
       </label>
       {availableEntries.length>0?<fieldset className="settlement-entry-picks">
-       <legend>최근 작업내역 선택 · 선택 수량 자동 합산</legend>
+       <legend>정산할 작업내역 선택 · 과거 내역 함께 선택 가능</legend>
        {availableEntries.map(entry=><label key={entry.id}>
         <input type="checkbox" checked={chosenEntryIds.includes(entry.id)}
          onChange={e=>setChosenEntryIds(old=>e.target.checked?[...old,entry.id]:old.filter(x=>x!==entry.id))}/>
         <span><strong>{entry.delivery_address_id?'숙소 연결':'미연결 · '+(suggestionIds.has(entry.id)?'주소 추천':'직접 검색')}</strong>
          {' · '+entry.created_at.slice(0,10)+' · '+entry.address+' · 이불 '+entry.duvet+' / 소 '+entry.small+' / 대 '+entry.large}</span>
        </label>)}
-      </fieldset>:<p className="muted">최근 60일간 일치하는 기록이 없습니다. 위에서 옛 주소를 검색하거나 수량을 직접 입력하고 확인 사유를 작성해 주세요.</p>}
-      {unlinkedChosen.length>0&&<p className="settlement-warning">미연결 작업내역 {unlinkedChosen.length}건 선택됨: 정산 숙소가 맞는지 주소를 확인하고 아래에 확인 사유를 남겨 주세요. 이후 이 기록은 다른 청구에 재사용할 수 없습니다.</p>}
+      </fieldset>:<p className="muted">최근 60일간 일치하는 기록이 없습니다. 과거 작업주소를 검색하거나 수량을 직접 입력할 수 있습니다.</p>}
+      <p className="muted">선택한 작업내역은 과거 날짜·미연결 기록도 함께 합산되며, 청구를 확정하면 모두 정산완료로 저장되어 다음 정산 목록에서 제외됩니다.</p>
       <div className="settlement-qty-row">
        {[['duvet','이불커버'],['small','수건 소'],['large','수건 대']].map(([key,label])=><label key={key}>
         {label}<input type="number" min="0" max="100000" disabled={chosenEntryIds.length>0}
@@ -373,10 +387,10 @@ export default function SettlementPanel({db,session}){
       </div>
       <div className="settlement-charge-estimate"><span>청구 예정</span><strong>{krw(estimated)}</strong></div>
       <p>청구 후 예상 잔액: <strong>{balanceAfter===null?'초기 잔액 등록 필요':krw(balanceAfter)}</strong></p>
-      <label>수량 확인 메모<input value={chargeNote} onChange={e=>setChargeNote(e.target.value)}
-        placeholder={!chosenEntryIds.length||unlinkedChosen.length?'직접 입력·미연결 기록 확인 사유 4글자 이상':'연결된 기록은 선택사항'} /></label>
+      <label>정산 메모 (선택)<input value={chargeNote} onChange={e=>setChargeNote(e.target.value)}
+        placeholder="필요한 경우에만 메모를 남기세요" /></label>
       <button className="settlement-confirm" type="submit" disabled={!canCharge||busy||loading}>청구 확정 · 잔액 차감</button>
-      <small>당일 오후 1시 이후 대표자가 확정해야 잔액이 차감됩니다. 미연결 기록은 확인 사유가 필요하며, 자동 정산은 숙소 연결 정확도 검증 후 도입합니다.</small>
+      <small>당일 오후 1시 이후 확정하면 고객 잔액이 차감되고, 이번에 선택한 모든 작업내역(과거 날짜 포함)이 정산완료로 처리됩니다. 다른 숙소의 내역은 자동 포함하지 않습니다.</small>
      </form>}
      <hr/>
      <h4>고객 안내문</h4>
