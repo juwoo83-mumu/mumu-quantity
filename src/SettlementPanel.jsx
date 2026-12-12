@@ -24,6 +24,29 @@ async function loadLegacyRows(db,day){
  return collected;
 }
 
+// Owner-only links are paged to avoid silently omitting old completed records.
+async function loadPriorCompleted(db){
+ const rows=[];
+ for(let offset=0;offset<20000;offset+=1000){
+  const {data,error}=await db.from('settlement_prior_completed_entries')
+   .select('entry_id,room_id,charge_id').order('entry_id').range(offset,offset+999);
+  if(error)throw error;
+  rows.push(...(data||[]));
+  if(!data||data.length<1000)break;
+ }
+ return rows;
+}
+async function loadWorkByIds(db,ids){
+ const rows=[];
+ for(let i=0;i<ids.length;i+=100){
+  const {data,error}=await db.from('entries')
+   .select('id,address,duvet,small,large,created_at')
+   .in('id',ids.slice(i,i+100));
+  if(error)throw error;
+  rows.push(...(data||[]));
+ }
+ return rows.sort((a,b)=>b.created_at.localeCompare(a.created_at));
+}
 export default function SettlementPanel({db,session}){
  const[day,setDay]=useState(todayKST);
  const[rooms,setRooms]=useState([]);
@@ -42,6 +65,7 @@ export default function SettlementPanel({db,session}){
  const[entries,setEntries]=useState([]);
  const[billedEntries,setBilledEntries]=useState([]);
  const[settledEntries,setSettledEntries]=useState([]);
+ const[confirmedReceipt,setConfirmedReceipt]=useState(null);
  const[query,setQuery]=useState('');
  const[selectedRoomId,setSelectedRoomId]=useState('');
  const[initialInput,setInitialInput]=useState('');
@@ -107,7 +131,8 @@ export default function SettlementPanel({db,session}){
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
  const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&!billed&&estimated>0&&!waitingForOne;
  const lastCharge=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
- const copyText=lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'';
+ const localReceipt=confirmedReceipt?.roomId===selectedRoomId&&confirmedReceipt?.day===day&&!refunded?confirmedReceipt.text:'';
+ const copyText=localReceipt||(lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'');
 
  async function load(){
   setLoading(true);setError('');setTargetError('');setDeliveryTargetIds([]);setTargetMissing(0);
@@ -165,25 +190,25 @@ export default function SettlementPanel({db,session}){
      .order('created_at',{ascending:false}).limit(120),
    db.from('settlement_ledger').select('*').eq('account_key',accountKey)
      .order('created_at',{ascending:false}).limit(100),
-   db.from('settlement_charge_entries').select('entry_id,charge_id').limit(5000)
-  ]).then(result=>{
+   db.from('settlement_charge_entries').select('entry_id,charge_id').limit(5000),
+   loadPriorCompleted(db)
+  ]).then(async result=>{
    if(stop)return;
    const bad=result.find(x=>x.error);
    if(bad)throw bad.error;
    setEntries(result[0].data||[]);
    setAccountLedger(result[1].data||[]);
    const links=result[2].data||[];
-   setBilledEntries(links.map(x=>x.entry_id));
-   const linkedToThisCharge=links.filter(row=>row.charge_id===billed?.id).map(row=>row.entry_id);
-   if(!linkedToThisCharge.length){setSettledEntries([]);return;}
-   // Query by billed IDs so older dates are explicitly shown as settled.
-   db.from('entries').select('id,address,duvet,small,large,created_at')
-    .in('id',linkedToThisCharge).order('created_at',{ascending:false}).limit(100)
-    .then(({data,error})=>{
-     if(stop)return;
-     if(error)throw error;
-     setSettledEntries(data||[]);
-    }).catch(e=>{if(!stop)setError(e.message||'정산완료 기록을 불러오지 못했습니다');});
+   const prior=result[3]||[];
+   setBilledEntries([...links.map(x=>x.entry_id),...prior.map(x=>x.entry_id)]);
+   const currentLinks=[
+    ...links.filter(row=>row.charge_id===billed?.id).map(row=>({id:row.entry_id,autoPrior:false})),
+    ...prior.filter(row=>row.charge_id===billed?.id).map(row=>({id:row.entry_id,autoPrior:true}))
+   ];
+   if(!currentLinks.length){setSettledEntries([]);return;}
+   const flags=new Map(currentLinks.map(row=>[row.id,row.autoPrior]));
+   const linkedWork=await loadWorkByIds(db,currentLinks.map(row=>row.id));
+   if(!stop)setSettledEntries(linkedWork.map(row=>({...row,autoPrior:flags.get(row.id)===true})));
   }).catch(e=>{if(!stop)setError(e.message||'작업 내역을 찾지 못했습니다');});
   return()=>{stop=true;};
  },[selectedRoomId,accountKey,day,refresh,billed?.id]);
@@ -198,6 +223,8 @@ export default function SettlementPanel({db,session}){
   try{
    const {error:e}=await db.rpc(name,values);
    if(e)throw e;
+   // A top-up, adjustment or refund changes the balance; never reuse a cached receipt.
+   setConfirmedReceipt(null);
    setNotice(success);
    setRefresh(v=>v+1);
    return true;
@@ -242,14 +269,33 @@ export default function SettlementPanel({db,session}){
  async function charge(e){
   e.preventDefault();
   if(!canCharge){setError('초기 잔액과 청구 수량을 확인해 주세요');return;}
+  const roomId=selected.id, chargeDay=day, key=accountKey;
   const note='정산일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated);
-  if(!window.confirm(note+'\n선택한 작업내역 '+chosenEntryIds.length+'건(과거 내역 포함)을 정산완료로 기록하고 잔액에서 차감할까요?'))return;
-  if(await act('settlement_confirm_charge',{
-    p_room_id:selected.id,p_day:day,p_entry_ids:chosenEntryIds,
+  if(!window.confirm(note+'\n선택한 작업내역만 청구하고, 같은 숙소의 이전 미정산 내역은 금액을 추가하지 않고 완료 처리할까요?'))return;
+  setBusy(true);setError('');setNotice('');
+  try{
+   const {data:chargeId,error:chargeError}=await db.rpc('settlement_confirm_charge',{
+    p_room_id:roomId,p_day:chargeDay,p_entry_ids:chosenEntryIds,
     p_duvet:currentCounts.duvet,p_small:currentCounts.small,p_large:currentCounts.large,p_note:chargeNote
-  },'청구를 확정하고 선택한 과거 작업내역을 포함해 모두 정산완료 처리했습니다')){
+   });
+   if(chargeError)throw chargeError;
+   if(!chargeId)throw Error('청구 처리 응답을 확인하지 못했습니다. 원장에서 상태를 확인해 주세요.');
+   // A confirmed receipt is built from the persisted charge and current ledger balance.
+   const [{data:posted,error:postedError},{data:balance,error:balanceError}]=await Promise.all([
+    db.from('settlement_ledger').select('id,entry_type,duvet,small,large,signed_amount').eq('id',chargeId).single(),
+    db.from('settlement_balances').select('balance').eq('account_key',key).single()
+   ]);
+   if(postedError||balanceError||!posted||posted.entry_type!=='charge'||balance?.balance===null||balance?.balance===undefined){
+    setConfirmedReceipt(null);
+    setNotice('청구는 확정됐습니다. 고객 안내문 조회에 실패했습니다. 화면을 새로고침해 주세요.');
+   }else{
+    setConfirmedReceipt({roomId,day:chargeDay,text:settlementCopyText(posted,Number(balance.balance))});
+    setNotice('청구가 확정되어 아래 고객 안내문을 생성했습니다. 같은 숙소의 이전 미정산 기록도 완료 처리됩니다.');
+   }
    setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');
-  }
+   setRefresh(v=>v+1);
+  }catch(err){setError('청구 확정 실패: '+(err.message||'원장 저장 오류'));}
+  finally{setBusy(false);}
  }
  async function copy(){
   if(!copyText){setError('먼저 해당 정산일의 청구를 확정해 주세요');return;}
@@ -342,11 +388,11 @@ export default function SettlementPanel({db,session}){
      {billed?<div>
        <p className={refunded?'settlement-warning':'settlement-success'}>{refunded?'청구가 취소된 숙소입니다. 잔액 복구 이력을 확인하세요.':'이미 청구된 숙소입니다. 동일 날짜에는 중복 청구하지 않습니다.'} 청구액 {krw(-Number(billed.signed_amount))}</p>
        {!refunded&&<button type="button" disabled={busy} className="settlement-plain" onClick={refundCharge}>청구 취소 · 잔액 복구 (사유 필수)</button>}
-       <h4>이번 정산에 포함된 작업내역 · {settledEntries.length}건</h4>
+       <h4>정산완료 작업내역 · {settledEntries.length}건</h4>
        {settledEntries.length?settledEntries.map(entry=><p key={entry.id} className="muted">
-        <strong>{refunded?'정산취소 이력':'정산완료'}</strong> · {entry.created_at.slice(0,10)} · {entry.address} · 이불 {entry.duvet} / 소 {entry.small} / 대 {entry.large}
+        <strong>{refunded?'정산취소 이력':entry.autoPrior?'이전 내역 완료 · 청구 제외':'이번 청구 포함'}</strong> · {entry.created_at.slice(0,10)} · {entry.address} · 이불 {entry.duvet} / 소 {entry.small} / 대 {entry.large}
        </p>):<p className="muted">작업내역을 선택하지 않고 수량을 직접 입력해 정산한 건입니다.</p>}
-       <small>과거 날짜의 작업내역도 이번 청구에 포함되었다면 정산완료로 보관되며, 다음 청구 후보에서 제외됩니다.</small>
+       <small>선택한 수량만 이번 청구액에 포함됩니다. 같은 숙소로 확실히 식별되는 이전 미정산 내역은 추가 청구 없이 완료 처리합니다. 모호한 주소는 자동으로 처리하지 않습니다.</small>
       </div>:
      <form className="settlement-form" onSubmit={charge}>
       <h4>청구 수량 확인</h4>
@@ -376,7 +422,7 @@ export default function SettlementPanel({db,session}){
       <label>정산 메모 (선택)<input value={chargeNote} onChange={e=>setChargeNote(e.target.value)}
         placeholder="필요한 경우에만 메모를 남기세요" /></label>
       <button className="settlement-confirm" type="submit" disabled={!canCharge||busy||loading}>청구 확정 · 잔액 차감</button>
-      <small>당일 오후 1시 이후 확정하면 고객 잔액이 차감되고, 이번에 선택한 모든 작업내역(과거 날짜 포함)이 정산완료로 처리됩니다. 다른 숙소의 내역은 자동 포함하지 않습니다.</small>
+      <small>선택한 작업내역만 청구액에 포함합니다. 오늘 작업 기록을 선택한 경우 같은 숙소의 이전 미정산 내역은 별도 청구 없이 완료 처리됩니다. 다른 숙소 내역은 제외합니다.</small>
      </form>}
      <hr/>
      <h4>고객 안내문</h4>
