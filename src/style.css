@@ -205,3 +205,56 @@
 .directory-sibling-options>strong{width:100%;font-size:13px;color:#7c2d12}
 .directory-sibling-options button{padding:8px 12px;border:1px solid #d97706;border-radius:8px;background:#fff;font-weight:700}
 .directory-sibling-options button:hover,.directory-sibling-options button:focus-visible{background:#fef3c7;outline:2px solid #d97706}
+
+
+/* Owner-only settlement, independent from the employee quantity form. */
+.settlement-panel{display:flex;flex-direction:column;gap:16px}
+.settlement-intro h2{font-size:23px;margin:0 0 6px}
+.settlement-intro h2 small{font-size:13px;color:#64748b}
+.settlement-toolbar{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:12px}
+.settlement-toolbar label{display:flex;flex-direction:column;font-size:13px;gap:5px}
+.settlement-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.settlement-summary>div{border:1px solid #d9e1e9;background:#fff;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:7px}
+.settlement-summary small{font-size:12px;color:#475569}
+.settlement-summary strong{font-size:20px}
+.settlement-layout{display:grid;grid-template-columns:minmax(245px,0.9fr) minmax(380px,1.5fr);gap:16px;align-items:start}
+.settlement-rooms,.settlement-detail{min-width:0;border:1px solid #d9e1e9;background:#fff;border-radius:12px;padding:16px}
+.settlement-rooms h3,.settlement-detail h3{margin:0 0 12px}
+.settlement-rooms>input{width:100%;font-size:15px;margin:0 0 12px}
+.settlement-room-list{display:flex;flex-direction:column;gap:7px;max-height:640px;overflow-y:auto}
+.settlement-room-list button{text-align:left;background:#f8fafc;border:1px solid #dbe4ec;border-radius:10px;padding:11px;display:flex;flex-direction:column;gap:5px;line-height:1.3}
+.settlement-room-list button.selected{border:2px solid #2563eb;background:#eff6ff}
+.settlement-room-list button strong{font-size:15px}
+.settlement-room-list button small{color:#64748b;font-size:12px;overflow-wrap:anywhere}
+.settlement-room-list button span{font-size:12px;font-weight:700}
+.settlement-tag-charged{color:#166534}.settlement-tag-done{color:#1d4ed8}.settlement-tag-await{color:#6b7280}
+.settlement-balance{background:#f0f7fc;border:1px solid #bfdbfe;padding:16px;border-radius:12px;margin:15px 0;display:flex;flex-direction:column;gap:5px}
+.settlement-balance>strong{font-size:26px;line-height:1.35}
+.settlement-balance small{color:#64748b}
+.settlement-field{margin:10px 0}
+.settlement-field label{display:flex;flex-direction:column;gap:6px}
+.settlement-field select{max-width:100%;min-width:170px}
+.settlement-field>p,.settlement-field>small{font-size:12px;color:#6b7280;margin-top:5px}
+.settlement-form{display:flex;flex-direction:column;gap:10px;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin:14px 0}
+.settlement-form h4{margin:0}
+.settlement-form label{display:flex;flex-direction:column;gap:5px}
+.settlement-form input{min-width:0;max-width:100%;font-size:16px}
+.settlement-form button,.settlement-detail>button{align-self:flex-start}
+.settlement-error{padding:12px;border:1px solid #dc2626;background:#fef2f2;border-radius:9px;color:#991b1b}
+.settlement-warning{padding:12px;border:1px solid #f59e0b;background:#fffbeb;border-radius:9px;color:#92400e}
+.settlement-success{padding:11px;border:1px solid #86efac;background:#f0fdf4;border-radius:9px;color:#166534}
+.settlement-plain{background:transparent;color:#1d4ed8;text-decoration:underline}
+.settlement-qty-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.settlement-qty-row input{width:100%}
+.settlement-entry-picks{padding:10px;display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto}
+.settlement-entry-picks legend{font-size:13px}
+.settlement-entry-picks label{display:flex;flex-direction:row;align-items:center;gap:8px;font-size:13px}
+.settlement-charge-estimate{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #e2e8f0;padding-top:10px}
+.settlement-charge-estimate strong{font-size:19px}
+.settlement-confirm{background:#1d4ed8;color:white}
+.settlement-detail>textarea{display:block;width:100%;min-height:100px;resize:vertical;margin:10px 0}
+.settlement-transaction-list{max-height:300px;overflow-y:auto}
+.settlement-transaction-list>div{display:grid;grid-template-columns:1fr auto;gap:3px 12px;border-bottom:1px solid #e2e8f0;padding:9px 0}
+.settlement-transaction-list>div span{font-size:12px}
+.settlement-transaction-list>div small{grid-column:1/-1;font-size:11px;color:#64748b}
+@media(max-width:760px){.settlement-layout{grid-template-columns:1fr}.settlement-summary{grid-template-columns:1fr 1fr}.settlement-summary>div:last-child{grid-column:1/-1}.settlement-room-list{max-height:280px}.settlement-rooms,.settlement-detail{padding:12px}}
