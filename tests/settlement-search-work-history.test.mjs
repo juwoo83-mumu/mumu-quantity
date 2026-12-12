@@ -6,6 +6,9 @@ import {matchingSettlementRooms} from '../src/settlementRoomSearch.js';
 
 const sql=readFileSync(new URL('../sql/20261212_search_actual_settlement_work_history.sql',import.meta.url),'utf8');
 const ui=readFileSync(new URL('../src/SettlementPanel.jsx',import.meta.url),'utf8');
+const sections=readFileSync(new URL('../src/SettlementWorkSections.jsx',import.meta.url),'utf8');
+const hooks=readFileSync(new URL('../src/useSettlementWorkFeeds.js',import.meta.url),'utf8');
+const statusSource=readFileSync(new URL('../src/settlementWorkSelection.js',import.meta.url),'utf8');
 
 test('marne address searches match whitespace-variant historic work',()=>{
  const spellings=['마른내로2길3','마른내로 2길 3','마른내로2길 3, 401','마른내로 2길 3 에린4층'];
@@ -32,16 +35,17 @@ test('work history search is owner-only, read-only, all dates, and bounded',()=>
  assert.doesNotMatch(sql,/insert into|delete from|update public\./i);
 });
 
-test('settlement main search displays actual raw entries even if room is unlinked or date is old',()=>{
- assert.match(ui,/db\.rpc\('settlement_search_work_entries'/);
- assert.match(ui,/p_query:query,p_limit:200/);
- assert.match(ui,/옛 작업주소 직접검색 결과/);
- assert.match(ui,/작업 날짜와 배송일은 다를 수 있습니다/);
- assert.match(ui,/호실·숙소 ID 확인 필요/);
- assert.match(ui,/entry\.address/);
- assert.match(ui,/entry\.duvet/);
- assert.match(ui,/entry\.delivery_address_id/);
- assert.match(ui,/selectFromAddressSearch\(entry,room\)/);
+test('owner search displays unlinked and old raw work in a dedicated component',()=>{
+ assert.match(hooks,/db\.rpc\('settlement_search_work_entries'/);
+ assert.match(hooks,/p_query:query,p_limit:200/);
+ assert.match(sections,/옛 작업주소 직접검색 결과/);
+ assert.match(sections,/작업 날짜와 배송일은 다를 수 있습니다/);
+ assert.match(sections,/호실·숙소 ID 확인 필요/);
+ assert.match(sections,/entry\.address/);
+ assert.match(sections,/entry\.duvet/);
+ assert.match(sections,/entry\.delivery_address_id/);
+ assert.match(sections,/onSelect\(entry,room\)/);
+ assert.match(ui,/<HistoricalWorkSearchSection/);
 });
 
 test('actual work search does not change eligibility for charging or room IDs',()=>{
