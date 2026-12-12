@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
-import {suggestedUnlinkedEntries,searchUnlinkedEntries} from './settlementCandidates.js';
+import {suggestedUnlinkedEntries,searchUnlinkedEntries,uniqueLegacyRoomForEntry,legacyWorkForRoom,isWorkWithinSettlementWindow} from './settlementCandidates.js';
 import {matchingSettlementRooms,possiblyDuplicateRoomIds,todaySettlementWorkRooms} from './settlementRoomSearch.js';
 import {compact} from './deliveryAddresses.js';
 import {unmatchedDailyWork} from './settlementWorkIdentity.js';
@@ -107,6 +107,9 @@ export default function SettlementPanel({db,session}){
  const[confirmedReceipt,setConfirmedReceipt]=useState(null);
  const[query,setQuery]=useState('');
  const[workSearchRows,setWorkSearchRows]=useState([]);
+ const[showAllWorkSearch,setShowAllWorkSearch]=useState(false);
+ const[directPickedWork,setDirectPickedWork]=useState(null);
+ const pendingWorkPickRef=useRef(null);
  const[workSearchLoading,setWorkSearchLoading]=useState(false);
  const[workSearchError,setWorkSearchError]=useState('');
  const[showUnmatchedWork,setShowUnmatchedWork]=useState(false);
@@ -163,16 +166,24 @@ export default function SettlementPanel({db,session}){
  const eligibleRevenue=revenueFromLedger(dayLedger);
  const suggestedEntries=useMemo(()=>suggestedUnlinkedEntries(recentUnlinked,selected,rooms),
   [recentUnlinked,selectedRoomId,rooms]);
- const foundEntries=useMemo(()=>searchUnlinkedEntries(recentUnlinked,legacyQuery),[recentUnlinked,legacyQuery]);
+ const foundEntries=useMemo(()=>legacyWorkForRoom(
+   searchUnlinkedEntries(recentUnlinked,legacyQuery),selected,rooms
+  ),[recentUnlinked,legacyQuery,selectedRoomId,rooms]);
  const suggestionIds=new Set(suggestedEntries.map(row=>row.id));
  const availableEntries=useMemo(()=>{
-  const selectedHistorical=recentUnlinked.filter(row=>chosenEntryIds.includes(row.id));
-  return [...new Map([...entries,...suggestedEntries,...foundEntries,...selectedHistorical]
+  const selectedHistorical=legacyWorkForRoom(
+   recentUnlinked.filter(row=>chosenEntryIds.includes(row.id)),selected,rooms
+  );
+  const selectedDirect=directPickedWork&&chosenEntryIds.includes(directPickedWork.id)
+   &&(directPickedWork.delivery_address_id===selectedRoomId
+    ||uniqueLegacyRoomForEntry(directPickedWork,rooms)?.id===selectedRoomId)
+   ?[directPickedWork]:[];
+  return [...new Map([...entries,...suggestedEntries,...foundEntries,...selectedHistorical,...selectedDirect]
    .map(row=>[row.id,row])).values()]
    .filter(row=>!billedEntries.includes(row.id))
    .sort((a,b)=>b.created_at.localeCompare(a.created_at))
    .slice(0,120);
- },[entries,suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries]);
+ },[entries,suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries,selectedRoomId,rooms,directPickedWork]);
  const currentCounts=useMemo(()=>{
   if(!chosenEntryIds.length)return {duvet:countValue(counts.duvet),small:countValue(counts.small),large:countValue(counts.large)};
   const chosen=new Set(chosenEntryIds);
@@ -301,7 +312,7 @@ export default function SettlementPanel({db,session}){
   const timer=window.setTimeout(async()=>{
    try{
     const {data,error:searchError}=await db.rpc('settlement_search_work_entries',{
-     p_query:query,p_limit:120
+     p_query:query,p_limit:200
     });
     if(searchError)throw searchError;
     if(active)setWorkSearchRows(data||[]);
@@ -346,6 +357,13 @@ export default function SettlementPanel({db,session}){
       ...row,restoredKind:restoredFlags.get(row.id)
     })));
    }else if(!stop)setRefundedWorkEntries([]);
+   const selection=pendingWorkPickRef.current;
+   if(selection&&selection.roomId===selectedRoomId){
+    pendingWorkPickRef.current=null;
+    setChosenEntryIds([selection.entry.id]);
+    setLegacyQuery(selection.entry.address);
+    setNotice('작업내역 1건을 '+selection.roomName+' 정산 수량으로 선택했습니다. 청구는 아직 진행하지 않았습니다.');
+   }
    const currentLinks=[
     ...links.filter(row=>row.charge_id===billed?.id).map(row=>({id:row.entry_id,autoPrior:false})),
     ...prior.filter(row=>row.charge_id===billed?.id).map(row=>({id:row.entry_id,autoPrior:true}))
@@ -359,10 +377,48 @@ export default function SettlementPanel({db,session}){
  },[selectedRoomId,accountKey,day,refresh,billed?.id]);
 
  function choose(roomId){
-  setSelectedRoomId(roomId);setLegacyQuery('');setInitialInput('');setTopUpInput('');setTopUpNote('');
+  pendingWorkPickRef.current=null;
+  setDirectPickedWork(null);
+  setSelectedRoomId(roomId);setLegacyQuery('');setChosenEntryIds([]);
+  setInitialInput('');setTopUpInput('');setTopUpNote('');
   setExtraInput('');setExtraReason('');setRoomToLink('');
   setDiscountInput(String(pricing.find(row=>row.room_id===roomId)?.recurring_discount||0));
   setAdjustInput('');setAdjustNote('');setNotice('');setError('');
+ }
+ function selectFromAddressSearch(entry,room){
+  if(busy||loading||!room)return;
+  if(!targetRoomIds.has(room.id)){
+   setError('선택 배송일 배송리스트에 없는 숙소입니다. 배송 날짜와 숙소를 확인해 주세요.');return;
+  }
+  if(!isWorkWithinSettlementWindow(entry,day)){
+   setError('선택 배송일 기준 최근 60일 이내의 작업만 선택할 수 있습니다. 작업일과 배송일을 확인해 주세요.');return;
+  }
+  if(completedWorkIdSet.has(entry.id)){
+   setError('이미 청구에 사용되거나 정산완료된 작업은 다시 선택할 수 없습니다.');return;
+  }
+  if(dayLedger.some(row=>row.entry_type==='charge'&&row.source_room_id===room.id)){
+   setError('선택한 날짜에 이미 청구된 숙소이므로 중복 청구할 수 없습니다.');return;
+  }
+  if(entry.delivery_address_id==null){
+   if(uniqueLegacyRoomForEntry(entry,rooms)?.id!==room.id){
+    setError('다른 호실과 구분할 수 없는 작업입니다. 숙소 주소와 호실을 확인해 주세요.');return;
+   }
+  }else if(entry.delivery_address_id!==room.id){
+   setError('작업에 연결된 숙소 ID가 다르므로 합치지 않습니다.');return;
+  }
+  if(!window.confirm('작업 주소: '+entry.address+'\\n정산 숙소: '+room.room_name
+    +'\\n작업 날짜를 확인한 뒤 이번 배송 청구 수량으로 선택할까요? (이 단계에서는 차감 없음)'))return;
+  const same=selectedRoomId===room.id;
+  choose(room.id);
+  setDirectPickedWork(entry);
+  setLegacyQuery(entry.address);
+  if(same){
+   setChosenEntryIds([entry.id]);
+   setNotice('작업내역 1건을 정산 수량으로 선택했습니다. 청구는 아직 확정되지 않았습니다.');
+  }else pendingWorkPickRef.current={roomId:room.id,roomName:room.room_name,entry};
+  window.requestAnimationFrame(()=>{
+   document.getElementById('settlement-entry-selection')?.scrollIntoView({behavior:'smooth',block:'start'});
+  });
  }
  async function relinkDailyWork(entry,target){
   if(!entry||!target||busy)return;
