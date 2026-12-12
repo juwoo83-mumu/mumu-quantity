@@ -27,7 +27,7 @@ create table if not exists public.settlement_accounts (
  host_id text,
  room_id text,
  opening_balance bigint,
- revenue_category text not null default 'airbnb' check (revenue_category in ('airbnb','sk','personal','other')),
+ revenue_category text not null default 'unclassified' check (revenue_category in ('unclassified','airbnb','sk','personal','other')),
  opened_by uuid references public.profiles(id),
  opened_at timestamptz,
  created_at timestamptz not null default now(),
@@ -53,7 +53,7 @@ create table if not exists public.settlement_ledger (
  small integer check(small>=0),
  large integer check(large>=0),
  note text not null default '',
- revenue_category text not null default 'airbnb' check(revenue_category in ('airbnb','sk','personal','other')),
+ revenue_category text not null default 'unclassified' check(revenue_category in ('unclassified','airbnb','sk','personal','other')),
  created_by uuid not null references public.profiles(id),
  created_at timestamptz not null default now(),
  check (
@@ -64,6 +64,9 @@ create table if not exists public.settlement_ledger (
   or (entry_type='refund' and signed_amount>0 and delivery_date is not null and source_room_id is not null)
  )
 );
+alter table public.settlement_ledger add column if not exists reversal_of uuid references public.settlement_ledger(id);
+create unique index if not exists settlement_single_refund on public.settlement_ledger(reversal_of)
+ where entry_type='refund';
 create unique index if not exists settlement_one_charge_per_room_day
  on public.settlement_ledger(delivery_date,source_room_id) where entry_type='charge';
 create index if not exists settlement_ledger_account_date on public.settlement_ledger(account_key,created_at desc);
@@ -167,7 +170,7 @@ begin
  insert into public.settlement_accounts(account_key,account_label,host_id,room_id,revenue_category)
  values(key,case when left(key,5)='host:' then coalesce(nullif(host_label,''),r.room_name) else r.room_name end,
         host,case when left(key,5)='room:' then p_room_id else null end,
-        case when lower(r.room_name)='sk' then 'sk' else 'airbnb' end)
+        case when lower(r.room_name)='sk' then 'sk' else 'unclassified' end)
  on conflict(account_key) do nothing;
  select * into v from public.settlement_accounts where account_key=key for update;
  if v.opening_balance is not null then raise exception '초기 잔액은 이미 등록됐습니다. 추가 충전 또는 잔액 조정을 사용하세요'; end if;
@@ -247,6 +250,7 @@ begin
  select revenue_category into cat from public.settlement_accounts
  where account_key=key and opening_balance is not null for update;
  if not found then raise exception '이 고객의 초기 잔액부터 등록해 주세요';end if;
+ if cat='unclassified' then raise exception '청구 전에 에어비앤비·SK·개인·기타 중 수익 분류를 선택해 주세요';end if;
  if exists(select 1 from public.settlement_ledger where source_room_id=p_room_id and delivery_date=p_day and entry_type='charge')
  then raise exception '해당 숙소의 배송일 청구가 이미 확정되었습니다';end if;
  source_count:=coalesce(array_length(p_entry_ids,1),0);
@@ -278,6 +282,27 @@ begin
  return id;
 end;
 $fn$;
+create or replace function public.settlement_refund_charge(p_charge_id uuid,p_note text)
+returns uuid language plpgsql security definer set search_path='' as $fn$
+declare original public.settlement_ledger%rowtype;
+declare new_id uuid;
+begin
+ if not public.is_owner() then raise exception '사업주 전용 기능입니다'; end if;
+ if length(btrim(coalesce(p_note,'')))<4 then raise exception '청구 취소 사유를 4글자 이상 입력해 주세요';end if;
+ select * into original from public.settlement_ledger
+ where id=p_charge_id and entry_type='charge' for update;
+ if not found then raise exception '확정 청구를 찾을 수 없습니다';end if;
+ if exists(select 1 from public.settlement_ledger where entry_type='refund' and reversal_of=p_charge_id)
+ then raise exception '이미 환불·청구 취소한 건입니다';end if;
+ insert into public.settlement_ledger(account_key,entry_type,signed_amount,delivery_date,source_room_id,
+  note,revenue_category,created_by,reversal_of)
+ values(original.account_key,'refund',-original.signed_amount,original.delivery_date,original.source_room_id,
+  left(btrim(p_note),500),original.revenue_category,auth.uid(),original.id)
+ returning settlement_ledger.id into new_id;
+ return new_id;
+end;
+$fn$;
+
 -- Category setting is owner-only, with no deletion of old data.
 create or replace function public.settlement_set_category(p_room_id text,p_category text)
 returns text language plpgsql security definer set search_path='' as $fn$
@@ -295,8 +320,8 @@ $fn$;
 revoke execute on function public.settlement_set_room_scope(text,boolean),
  public.settlement_initialize(text,bigint), public.settlement_add_funds(text,bigint,text),
  public.settlement_adjust(text,bigint,text), public.settlement_confirm_charge(text,date,uuid[],integer,integer,integer,text),
- public.settlement_set_category(text,text) from public,anon;
+ public.settlement_set_category(text,text),public.settlement_refund_charge(uuid,text) from public,anon;
 grant execute on function public.settlement_set_room_scope(text,boolean),
  public.settlement_initialize(text,bigint), public.settlement_add_funds(text,bigint,text),
  public.settlement_adjust(text,bigint,text), public.settlement_confirm_charge(text,date,uuid[],integer,integer,integer,text),
- public.settlement_set_category(text,text) to authenticated;
+ public.settlement_set_category(text,text),public.settlement_refund_charge(uuid,text) to authenticated;
