@@ -348,3 +348,12 @@
 .settlement-primary-search input:focus{outline:2px solid #8ac8ef;outline-offset:1px}
 .settlement-intro>small.muted{display:block;line-height:1.5;margin-bottom:6px}
 .settlement-today-matched button small{line-height:1.55}
+
+/* Owner: independent real-today quantity registration feed, never an invoice. */
+.settlement-actual-today{margin:12px 0 18px;padding:14px;border:1px solid #a9cbe1;border-radius:12px;background:#f8fcff;min-width:0}
+.settlement-actual-today .settlement-unmatched-heading{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}
+.settlement-actual-today h3{margin:0;color:#204963;font-size:16px}
+.settlement-actual-today>p.muted{font-size:12px;line-height:1.6}
+.settlement-actual-today .settlement-work-search-results{max-height:440px}
+.settlement-actual-today .settlement-work-search-item{border-color:#bfd8e8}
+@media(max-width:550px){.settlement-actual-today{padding:11px}.settlement-actual-today .settlement-work-search-item button{width:100%}}
