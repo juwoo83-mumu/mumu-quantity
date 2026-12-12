@@ -3,7 +3,7 @@ import {suggestedUnlinkedEntries,searchUnlinkedEntries} from './settlementCandid
 import {matchingSettlementRooms,possiblyDuplicateRoomIds} from './settlementRoomSearch.js';
 
 const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount} from './settlementMath.js';
+import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
 const isoDaysBefore=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10)};
 const isoDaysAfter=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
@@ -53,6 +53,8 @@ export default function SettlementPanel({db,session}){
  const[rooms,setRooms]=useState([]);
  const[hostMap,setHostMap]=useState([]);
  const[modes,setModes]=useState([]);
+ const[sharedLinks,setSharedLinks]=useState([]);
+ const[pricing,setPricing]=useState([]);
  const[accounts,setAccounts]=useState([]);
  const[dailyEntries,setDailyEntries]=useState([]);
  const[deliveryTargetIds,setDeliveryTargetIds]=useState([]);
@@ -77,6 +79,10 @@ export default function SettlementPanel({db,session}){
  const[counts,setCounts]=useState(emptyCounts);
  const[chosenEntryIds,setChosenEntryIds]=useState([]);
  const[chargeNote,setChargeNote]=useState('');
+ const[extraInput,setExtraInput]=useState('');
+ const[extraReason,setExtraReason]=useState('');
+ const[discountInput,setDiscountInput]=useState('0');
+ const[roomToLink,setRoomToLink]=useState('');
  const[loading,setLoading]=useState(false);
  const[busy,setBusy]=useState(false);
  const[error,setError]=useState('');
@@ -86,8 +92,13 @@ export default function SettlementPanel({db,session}){
  const[showAdjust,setShowAdjust]=useState(false);
  const selected=rooms.find(room=>room.id===selectedRoomId);
  const host=hostMap.find(row=>row.room_id===selectedRoomId);
- const separate=modes.some(r=>r.room_id===selectedRoomId&&r.separate_balance);
- const accountKey=selected?(separate||!host?.host_id?'room:'+selected.id:'host:'+host.host_id):'';
+ const linkForSelected=sharedLinks.find(row=>row.room_id===selectedRoomId);
+ const groupAnchor=linkForSelected?.primary_room_id||selectedRoomId;
+ const separate=modes.some(r=>r.room_id===selectedRoomId&&r.separate_balance)||!!linkForSelected;
+ const accountKey=selected?(linkForSelected?'room:'+groupAnchor:separate||!host?.host_id?'room:'+selected.id:'host:'+host.host_id):'';
+ const groupMembers=sharedLinks.filter(row=>row.primary_room_id===groupAnchor);
+ const groupedRoomIds=[groupAnchor,...groupMembers.map(row=>row.room_id)];
+ const roomDiscount=Number(pricing.find(row=>row.room_id===selectedRoomId)?.recurring_discount||0);
  const current=accounts.find(row=>row.account_key===accountKey);
  const hasHostMapping=selected?.source==='special'||!!host?.host_id;
  const isInitialized=current?.opening_balance!==null&&current?.opening_balance!==undefined;
@@ -118,19 +129,21 @@ export default function SettlementPanel({db,session}){
    duvet:tot.duvet+row.duvet,small:tot.small+row.small,large:tot.large+row.large
   }),{duvet:0,small:0,large:0});
  },[chosenEntryIds,availableEntries,counts]);
- const estimated=settlementCharge(currentCounts);
+ const extraAmount=extraInput.trim()===''?0:amount(extraInput);
+ const extraValid=extraAmount!==null&&extraAmount>=0&&extraAmount<=100000000;
+ const estimated=extraValid?settlementAdjustedCharge(currentCounts,roomDiscount,extraAmount):0;
  const searchResults=useMemo(()=>matchingSettlementRooms(rooms,hostMap,deliveryTargetIds,query,dayLedger),
   [rooms,query,deliveryTargetIds,hostMap,dayLedger]);
  const similarRoomIds=useMemo(()=>possiblyDuplicateRoomIds(selected,rooms),[selectedRoomId,rooms]);
  const similarLinkedCount=dailyEntries.filter(row=>similarRoomIds.some(other=>other.id===row.delivery_address_id)).length;
  const selectedPaidBalance=current?.balance===null||current?.balance===undefined?null:Number(current.balance);
  const balanceAfter=selectedPaidBalance===null?null:selectedPaidBalance-estimated;
- const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&!billed&&estimated>0&&!waitingForOne;
+ const canCharge=!!selected&&targetRoomIds.has(selected.id)&&!targetError&&isInitialized&&!billed&&estimated>0&&!waitingForOne&&extraValid&&(extraAmount===0||extraReason.trim().length>=2);
  const lastCharge=dayLedger.find(row=>row.entry_type==='charge'&&row.source_room_id===selectedRoomId);
  const localReceipt=confirmedReceipt?.roomId===selectedRoomId&&confirmedReceipt?.day===day&&!refunded?confirmedReceipt.text:'';
  const confirmedCopyText=localReceipt||(lastCharge&&!refunded&&selectedPaidBalance!==null?settlementCopyText(lastCharge,selectedPaidBalance):'');
  const previewText=!billed&&!!selected&&estimated>0&&balanceAfter!==null
-  ?settlementCopyText(currentCounts,balanceAfter):'';
+  ?settlementCopyText({...currentCounts,extra_amount:extraAmount,discount_amount:roomDiscount,extra_note:extraReason.trim()},balanceAfter):'';
  const copyText=confirmedCopyText||previewText;
 
  async function load(){
@@ -158,7 +171,8 @@ export default function SettlementPanel({db,session}){
    }catch(err){setTargetError('해당 날짜 배송리스트를 가져오지 못했습니다. 정산대상을 확인할 수 없습니다: '+(err.message||''));}
    const [{data:roomData,error:roomError},{data:hostData,error:hostError},
      {data:modeData,error:modeError},{data:accData,error:accError},
-     {data:dayData,error:dayError},{data:dailyData,error:dailyError},legacyData]=await Promise.all([
+     {data:dayData,error:dayError},{data:dailyData,error:dailyError},
+     {data:linkData,error:linkError},{data:priceData,error:priceError},legacyData]=await Promise.all([
      db.from('delivery_address_directory').select('id,source,active,alias,room_name,building_address,display_address').order('room_name').limit(5000),
      db.from('settlement_host_map').select('room_id,host_id,host_name').limit(5000),
      db.from('settlement_room_modes').select('room_id,separate_balance').limit(5000),
@@ -166,12 +180,15 @@ export default function SettlementPanel({db,session}){
      db.from('settlement_ledger').select('*').eq('delivery_date',day).limit(5000),
      db.from('entries').select('id,delivery_address_id').gte('created_at',day+'T00:00:00+09:00')
        .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00').limit(5000),
+     db.from('settlement_shared_room_accounts').select('room_id,primary_room_id').limit(5000),
+     db.from('settlement_room_pricing').select('room_id,recurring_discount').limit(5000),
      loadLegacyRows(db,day)
    ]);
-   const e=roomError||hostError||modeError||accError||dayError||dailyError;
+   const e=roomError||hostError||modeError||accError||dayError||dailyError||linkError||priceError;
    if(e)throw e;
    setRooms(roomData||[]);setHostMap(hostData||[]);setModes(modeData||[]);
-   setAccounts(accData||[]);setDayLedger(dayData||[]);setDailyEntries(dailyData||[]);setRecentUnlinked(legacyData);
+   setAccounts(accData||[]);setDayLedger(dayData||[]);setDailyEntries(dailyData||[]);
+   setSharedLinks(linkData||[]);setPricing(priceData||[]);setRecentUnlinked(legacyData);
   }catch(e){setError(e.message||'정산 목록을 불러오지 못했습니다');setDailyEntries([]);setRecentUnlinked([]);}
   finally{setLoading(false);}
  }
@@ -214,6 +231,8 @@ export default function SettlementPanel({db,session}){
 
  function choose(roomId){
   setSelectedRoomId(roomId);setLegacyQuery('');setInitialInput('');setTopUpInput('');setTopUpNote('');
+  setExtraInput('');setExtraReason('');setRoomToLink('');
+  setDiscountInput(String(pricing.find(row=>row.room_id===roomId)?.recurring_discount||0));
   setAdjustInput('');setAdjustNote('');setNotice('');setError('');
  }
  async function act(name,values,success){
