@@ -6,80 +6,10 @@ import {unmatchedDailyWork} from './settlementWorkIdentity.js';
 import {uniqueHistoricalRoomCandidates,pendingSettlementWorkRooms} from './settlementPendingWork.js';
 import {filterActuallyRegisteredToday,actualTodayWorkTotals} from './settlementTodayWork.js';
 
-const todayKST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+import {todayKST,isoDaysBefore,isoDaysAfter} from './settlementDates.js';
+import {loadLegacyRows,loadLinkedWorkRows,loadChargeWorkLocks,loadPriorCompleted,loadWorkByIds} from './settlementWorkRepository.js';
 import {krw,settlementCharge,settlementCopyText,revenueFromLedger,settlementReady,countValue,amount,settlementAdjustedCharge} from './settlementMath.js';
 const emptyCounts=()=>({duvet:'',small:'',large:''});
-const isoDaysBefore=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10)};
-const isoDaysAfter=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
-// Read legacy work records in pages: PostgREST deployments can cap results at 1,000 rows.
-async function loadLegacyRows(db,day){
- const collected=[];
- for(let offset=0;offset<5000;offset+=1000){
-  const {data,error}=await db.from('entries')
-   .select('id,address,duvet,small,large,created_at,delivery_address_id')
-   .is('delivery_address_id',null)
-   .gte('created_at',isoDaysBefore(day,60)+'T00:00:00+09:00')
-   .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00')
-   .order('created_at',{ascending:false}).order('id',{ascending:false})
-   .range(offset,offset+999);
-  if(error)throw error;
-  collected.push(...(data||[]));
-  if(!data||data.length<1000)break;
- }
- return collected;
-}
-
-// Laundry is entered between deliveries, often before the selected delivery day.
-async function loadLinkedWorkRows(db,day){
- const rows=[];
- for(let offset=0;offset<10000;offset+=1000){
-  const {data,error}=await db.from('entries')
-   .select('id,address,duvet,small,large,created_at,delivery_address_id')
-   .not('delivery_address_id','is',null)
-   .gte('created_at',isoDaysBefore(day,60)+'T00:00:00+09:00')
-   .lt('created_at',isoDaysAfter(day,1)+'T00:00:00+09:00')
-   .order('created_at',{ascending:false}).order('id',{ascending:false})
-   .range(offset,offset+999);
-  if(error)throw error;
-  rows.push(...(data||[]));
-  if(!data||data.length<1000)break;
- }
- return rows;
-}
-async function loadChargeWorkLocks(db){
- const rows=[];
- for(let offset=0;offset<20000;offset+=1000){
-  const {data,error}=await db.from('settlement_charge_entries')
-   .select('entry_id').order('entry_id').range(offset,offset+999);
-  if(error)throw error;
-  rows.push(...(data||[]));
-  if(!data||data.length<1000)break;
- }
- return rows;
-}
-// Owner-only links are paged to avoid silently omitting old completed records.
-async function loadPriorCompleted(db){
- const rows=[];
- for(let offset=0;offset<20000;offset+=1000){
-  const {data,error}=await db.from('settlement_prior_completed_entries')
-   .select('entry_id,room_id,charge_id').order('entry_id').range(offset,offset+999);
-  if(error)throw error;
-  rows.push(...(data||[]));
-  if(!data||data.length<1000)break;
- }
- return rows;
-}
-async function loadWorkByIds(db,ids){
- const rows=[];
- for(let i=0;i<ids.length;i+=100){
-  const {data,error}=await db.from('entries')
-   .select('id,address,duvet,small,large,created_at')
-   .in('id',ids.slice(i,i+100));
-  if(error)throw error;
-  rows.push(...(data||[]));
- }
- return rows.sort((a,b)=>b.created_at.localeCompare(a.created_at));
-}
 export default function SettlementPanel({db,session}){
  const[day,setDay]=useState(todayKST);
  const[rooms,setRooms]=useState([]);
