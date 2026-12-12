@@ -34,14 +34,6 @@ create table if not exists public.settlement_accounts (
  constraint opened_complete check ((opening_balance is null and opened_at is null) or
  (opening_balance is not null and opened_at is not null))
 );
-create table if not exists public.settlement_completed_rooms (
- delivery_date date not null,
- room_id text not null references public.delivery_address_directory(id),
- completed boolean not null,
- source_stop_key text,
- synced_at timestamptz not null default now(),
- primary key(delivery_date,room_id)
-);
 create table if not exists public.settlement_ledger (
  id uuid primary key default gen_random_uuid(),
  account_key text not null references public.settlement_accounts(account_key),
@@ -78,22 +70,18 @@ create index if not exists settlement_charge_entries_charge_idx on public.settle
 -- All accounting data can be read only by an approved owner.
 alter table public.settlement_room_modes enable row level security;
 alter table public.settlement_accounts enable row level security;
-alter table public.settlement_completed_rooms enable row level security;
 alter table public.settlement_ledger enable row level security;
 alter table public.settlement_charge_entries enable row level security;
 revoke all on public.settlement_room_modes,public.settlement_accounts,
- public.settlement_completed_rooms,public.settlement_ledger,public.settlement_charge_entries
+ public.settlement_ledger,public.settlement_charge_entries
  from public,anon,authenticated;
 grant select on public.settlement_room_modes,public.settlement_accounts,
- public.settlement_completed_rooms,public.settlement_ledger,public.settlement_charge_entries
+ public.settlement_ledger,public.settlement_charge_entries
  to authenticated;
-grant select,insert,update on public.settlement_completed_rooms to service_role;
 drop policy if exists owner_read_room_modes on public.settlement_room_modes;
 create policy owner_read_room_modes on public.settlement_room_modes for select to authenticated using ((select public.is_owner()));
 drop policy if exists owner_read_accounts on public.settlement_accounts;
 create policy owner_read_accounts on public.settlement_accounts for select to authenticated using ((select public.is_owner()));
-drop policy if exists owner_read_completed on public.settlement_completed_rooms;
-create policy owner_read_completed on public.settlement_completed_rooms for select to authenticated using ((select public.is_owner()));
 drop policy if exists owner_read_ledger on public.settlement_ledger;
 create policy owner_read_ledger on public.settlement_ledger for select to authenticated using ((select public.is_owner()));
 drop policy if exists owner_read_charge_entries on public.settlement_charge_entries;
@@ -210,27 +198,6 @@ begin
  return id;
 end;
 $fn$;
--- Used exclusively by the private server after authenticating and confirming dispatch completion.
-create or replace function public.settlement_sync_completed(p_day date,p_room_ids text[],p_stop_keys jsonb default '{}'::jsonb)
-returns integer language plpgsql security invoker set search_path='' as $fn$
-declare v_room_id text;
-begin
- if p_day is null or p_day> (now() at time zone 'Asia/Seoul')::date+1 or p_day< (now() at time zone 'Asia/Seoul')::date-60 then raise exception '조회 날짜를 확인해 주세요';end if;
- if array_length(p_room_ids,1)>1000 then raise exception '완료 숙소 목록이 너무 깁니다';end if;
- update public.settlement_completed_rooms set completed=false,synced_at=now()
- where delivery_date=p_day;
- foreach v_room_id in array coalesce(p_room_ids,array[]::text[]) loop
-  if not exists(select 1 from public.delivery_address_directory where id=v_room_id and active) then continue; end if;
-  insert into public.settlement_completed_rooms(delivery_date,room_id,completed,source_stop_key,synced_at)
-  values(p_day,v_room_id,true,left(coalesce(p_stop_keys->>v_room_id,''),200),now()) on conflict(delivery_date,room_id)
-  do update set completed=true,source_stop_key=excluded.source_stop_key,synced_at=now();
- end loop;
- return (select count(*) from public.settlement_completed_rooms where delivery_date=p_day and completed);
-end;
-$fn$;
-revoke all on function public.settlement_sync_completed(date,text[],jsonb) from public,anon,authenticated;
-grant execute on function public.settlement_sync_completed(date,text[],jsonb) to service_role;
-
 create or replace function public.settlement_confirm_charge(
  p_room_id text,p_day date,p_entry_ids uuid[] default '{}'::uuid[],
  p_duvet integer default 0,p_small integer default 0,p_large integer default 0,p_note text default ''
@@ -241,10 +208,7 @@ declare qty int;total bigint;source_count int;typed_count int;
 declare cat text;
 begin
  if not public.is_owner() then raise exception '사업주 전용 기능입니다'; end if;
- if p_day is null or p_day>(now() at time zone 'Asia/Seoul')::date then raise exception '배송완료 날짜를 확인해 주세요';end if;
- if not exists(select 1 from public.settlement_completed_rooms
-   where delivery_date=p_day and room_id=p_room_id and completed and synced_at>now()-interval '30 minutes')
- then raise exception '배송완료가 확인되지 않았습니다. 배송완료 목록을 새로고침해 주세요'; end if;
+ if p_day is null or p_day>(now() at time zone 'Asia/Seoul')::date then raise exception '정산 날짜를 확인해 주세요';end if;
  if array_length(p_entry_ids,1)>100 then raise exception '작업 기록을 너무 많이 선택했습니다';end if;
  key:=public.settlement_account_for_room(p_room_id);
  select revenue_category into cat from public.settlement_accounts
@@ -252,7 +216,7 @@ begin
  if not found then raise exception '이 고객의 초기 잔액부터 등록해 주세요';end if;
  if cat='unclassified' then raise exception '청구 전에 에어비앤비·SK·개인·기타 중 수익 분류를 선택해 주세요';end if;
  if exists(select 1 from public.settlement_ledger where source_room_id=p_room_id and delivery_date=p_day and entry_type='charge')
- then raise exception '해당 숙소의 배송일 청구가 이미 확정되었습니다';end if;
+ then raise exception '해당 숙소의 정산일 청구가 이미 확정되었습니다';end if;
  source_count:=coalesce(array_length(p_entry_ids,1),0);
  if source_count>0 then
   if (select count(distinct x) from unnest(p_entry_ids) x)<>source_count then raise exception '중복 작업 내역을 선택했습니다';end if;
