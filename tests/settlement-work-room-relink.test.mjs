@@ -32,7 +32,7 @@ const sql=readFileSync(new URL('../sql/20261212_reconcile_duplicate_work_room_id
 
 test('owner settlement lists matching daily work without requiring search input',()=>{
  assert.match(ui,/배송대상 · 미정산 작업 후보/);
- assert.match(ui,/배송리스트와 연결되지 않은 오늘 작업/);
+ assert.match(ui,/등록 작업 중 배송리스트 ID 불일치/);
  assert.match(ui,/unmatchedDailyWork\(dailyEntries,rooms,hostMap,deliveryTargetIds\)/);
  assert.match(ui,/matchedTodayRooms\.map/);
  const candidateHelper=readFileSync(new URL('../src/settlementPendingWork.js',import.meta.url),'utf8');
