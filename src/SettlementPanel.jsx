@@ -108,7 +108,7 @@ export default function SettlementPanel({db,session}){
  const[query,setQuery]=useState('');
  const[workSearchRows,setWorkSearchRows]=useState([]);
  const[showAllWorkSearch,setShowAllWorkSearch]=useState(false);
- const[directPickedWork,setDirectPickedWork]=useState(null);
+ const[directPickedWorks,setDirectPickedWorks]=useState([]);
  const pendingWorkPickRef=useRef(null);
  const[workSearchLoading,setWorkSearchLoading]=useState(false);
  const[workSearchError,setWorkSearchError]=useState('');
@@ -174,16 +174,15 @@ export default function SettlementPanel({db,session}){
   const selectedHistorical=legacyWorkForRoom(
    recentUnlinked.filter(row=>chosenEntryIds.includes(row.id)),selected,rooms
   );
-  const selectedDirect=directPickedWork&&chosenEntryIds.includes(directPickedWork.id)
-   &&(directPickedWork.delivery_address_id===selectedRoomId
-    ||uniqueLegacyRoomForEntry(directPickedWork,rooms)?.id===selectedRoomId)
-   ?[directPickedWork]:[];
+  const selectedDirect=directPickedWorks.filter(row=>chosenEntryIds.includes(row.id)
+   &&(row.delivery_address_id===selectedRoomId
+    ||uniqueLegacyRoomForEntry(row,rooms)?.id===selectedRoomId));
   return [...new Map([...entries,...suggestedEntries,...foundEntries,...selectedHistorical,...selectedDirect]
    .map(row=>[row.id,row])).values()]
    .filter(row=>!billedEntries.includes(row.id))
    .sort((a,b)=>b.created_at.localeCompare(a.created_at))
    .slice(0,120);
- },[entries,suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries,selectedRoomId,rooms,directPickedWork]);
+ },[entries,suggestedEntries,foundEntries,recentUnlinked,chosenEntryIds,billedEntries,selectedRoomId,rooms,directPickedWorks]);
  const currentCounts=useMemo(()=>{
   if(!chosenEntryIds.length)return {duvet:countValue(counts.duvet),small:countValue(counts.small),large:countValue(counts.large)};
   const chosen=new Set(chosenEntryIds);
@@ -378,7 +377,7 @@ export default function SettlementPanel({db,session}){
 
  function choose(roomId){
   pendingWorkPickRef.current=null;
-  setDirectPickedWork(null);
+  setDirectPickedWorks([]);
   setSelectedRoomId(roomId);setLegacyQuery('');setChosenEntryIds([]);
   setInitialInput('');setTopUpInput('');setTopUpNote('');
   setExtraInput('');setExtraReason('');setRoomToLink('');
@@ -409,12 +408,14 @@ export default function SettlementPanel({db,session}){
   if(!window.confirm('작업 주소: '+entry.address+'\\n정산 숙소: '+room.room_name
     +'\\n작업 날짜를 확인한 뒤 이번 배송 청구 수량으로 선택할까요? (이 단계에서는 차감 없음)'))return;
   const same=selectedRoomId===room.id;
-  choose(room.id);
-  setDirectPickedWork(entry);
+  if(!same)choose(room.id);
+  setDirectPickedWorks(previous=>same
+    ?[...new Map([...previous,entry].map(row=>[row.id,row])).values()]
+    :[entry]);
   setLegacyQuery(entry.address);
   if(same){
-   setChosenEntryIds([entry.id]);
-   setNotice('작업내역 1건을 정산 수량으로 선택했습니다. 청구는 아직 확정되지 않았습니다.');
+   setChosenEntryIds(old=>old.includes(entry.id)?old:[...old,entry.id]);
+   setNotice('이 작업을 정산 수량에 추가했습니다. 청구는 아직 확정되지 않았습니다.');
   }else pendingWorkPickRef.current={roomId:room.id,roomName:room.room_name,entry};
   window.requestAnimationFrame(()=>{
    document.getElementById('settlement-entry-selection')?.scrollIntoView({behavior:'smooth',block:'start'});
