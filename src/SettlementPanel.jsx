@@ -276,6 +276,30 @@ export default function SettlementPanel({db,session}){
   if(!window.confirm(value?'이 숙소의 잔액을 별도로 관리할까요? 기존 잔액은 자동으로 옮겨지지 않습니다.':'이 숙소를 호스트 공동잔액으로 전환할까요? 기존 잔액은 자동으로 합산되지 않습니다.'))return;
   act('settlement_set_room_scope',{p_room_id:selected.id,p_separate:value},'정산 단위를 변경했습니다. 초기 잔액을 다시 확인해 주세요.');
  }
+ async function linkSharedRoom(e){
+  e.preventDefault();
+  if(!selected||!roomToLink||roomToLink===groupAnchor){
+   setError('같은 잔액을 사용할 다른 숙소를 선택해 주세요.');return;
+  }
+  const target=rooms.find(row=>row.id===roomToLink);
+  if(!window.confirm(selected.room_name+'의 잔액 그룹에 '+(target?.room_name||'선택한 숙소')+'을(를) 연결할까요? 이미 등록된 다른 계정의 잔액은 자동으로 합산되지 않습니다.'))return;
+  if(await act('settlement_link_shared_room',{p_room_id:roomToLink,p_primary_room_id:groupAnchor},
+    '숙소를 같은 잔액에 연결했습니다. 각 숙소의 청구내역은 별도로 유지됩니다.'))setRoomToLink('');
+ }
+ async function unlinkSharedRoom(){
+  if(!selected||!linkForSelected)return;
+  if(!window.confirm('이 숙소를 '+(rooms.find(row=>row.id===groupAnchor)?.room_name||'대표 숙소')+'의 공동잔액에서 분리할까요? 이전 잔액은 이전되지 않습니다.'))return;
+  await act('settlement_unlink_shared_room',{p_room_id:selected.id},
+    '공동 정산 연결을 해제했습니다. 이전 잔액은 이동하지 않았습니다.');
+ }
+ async function saveRecurringDiscount(e){
+  e.preventDefault();
+  const n=amount(discountInput);
+  if(n===null||n<0||n>100000){setError('매회 할인액은 0~100,000원으로 입력해 주세요.');return;}
+  if(!window.confirm(selected.room_name+'의 매회 청구 할인액을 '+krw(n)+'으로 설정할까요? 이후 새 청구부터 적용합니다.'))return;
+  await act('settlement_set_recurring_discount',{p_room_id:selected.id,p_discount:n},
+    '매회 할인액을 저장했습니다. 이전 청구에는 영향을 주지 않습니다.');
+ }
  function refundCharge(){
   if(!billed||refunded)return;
   const note=window.prompt('확정 청구를 취소할 이유를 4글자 이상 입력해 주세요. 충전금과 달리 매출 집계에서도 차감됩니다.');
@@ -303,14 +327,20 @@ export default function SettlementPanel({db,session}){
  async function charge(e){
   e.preventDefault();
   if(!canCharge){setError('초기 잔액과 청구 수량을 확인해 주세요');return;}
+  if(!extraValid||extraAmount>0&&extraReason.trim().length<2){
+   setError('단건 추가금액과 사유(2글자 이상)를 확인해 주세요.');return;
+  }
   const roomId=selected.id, chargeDay=day;
-  const note='정산일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated);
+  const note='정산일 '+day+', 숙소 '+selected.room_name+', 청구 '+krw(estimated)
+   +(roomDiscount?' · 매회 할인 '+krw(roomDiscount):'')
+   +(extraAmount?' · 단건 추가 '+krw(extraAmount):'');
   if(!window.confirm(note+'\n선택한 작업내역만 청구하고, 같은 숙소의 이전 미정산 내역은 금액을 추가하지 않고 완료 처리할까요?'))return;
   setBusy(true);setError('');setNotice('');
   try{
-   const {data:chargeId,error:chargeError}=await db.rpc('settlement_confirm_charge',{
+   const {data:chargeId,error:chargeError}=await db.rpc('settlement_confirm_charge_adjusted',{
     p_room_id:roomId,p_day:chargeDay,p_entry_ids:chosenEntryIds,
-    p_duvet:currentCounts.duvet,p_small:currentCounts.small,p_large:currentCounts.large,p_note:chargeNote
+    p_duvet:currentCounts.duvet,p_small:currentCounts.small,p_large:currentCounts.large,p_note:chargeNote,
+    p_extra_amount:extraAmount,p_extra_note:extraReason.trim()
    });
    if(chargeError)throw chargeError;
    if(!chargeId)throw Error('청구 처리 응답을 확인하지 못했습니다. 원장에서 상태를 확인해 주세요.');
@@ -324,6 +354,7 @@ export default function SettlementPanel({db,session}){
     setError('청구는 저장됐습니다. 안내문 오류: '+(readError.message||'조회 실패'));
    }
    setChosenEntryIds([]);setCounts(emptyCounts());setChargeNote('');
+   setExtraInput('');setExtraReason('');
    setRefresh(v=>v+1);
   }catch(err){
    setError('청구가 저장되지 않았습니다: '+(err.message||'잔액·배송리스트·수량·권한을 확인해 주세요'));
