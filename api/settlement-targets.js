@@ -3,7 +3,7 @@
 import {createClient} from '@supabase/supabase-js';
 
 const kstDay=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-const validDate=(selected,today)=>{
+export const validDate=(selected,today)=>{
  if(typeof selected!=='string'||!/^\d{4}-\d\d-\d\d$/.test(selected))return false;
  const d=new Date(selected+'T00:00:00Z'),current=new Date(today+'T00:00:00Z');
  return !Number.isNaN(d.valueOf())&&d.toISOString().slice(0,10)===selected
