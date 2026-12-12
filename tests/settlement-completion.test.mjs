@@ -37,3 +37,8 @@ test('unselected records are not implicitly settled',()=>{
  assert.doesNotMatch(sql,/update public\.entries/);
  assert.match(panel,/다른 숙소의 내역은 자동 포함하지 않습니다/);
 });
+
+test('linked room work records retain their lodging ID for correct labels',()=>{
+ assert.match(panel,/db\.from\('entries'\)\.select\('id,address,duvet,small,large,created_at,delivery_address_id'\)/);
+ assert.match(panel,/setSettledEntries\(\[\]\)/);
+});
